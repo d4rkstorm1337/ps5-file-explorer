@@ -214,7 +214,10 @@ bool send_payload_to_elfldr(const char *path)
 {
     std::FILE *file = std::fopen(path, "rb");
     if (file == nullptr)
+    {
+        set_space_status("helper: relecture KO errno=%d", errno);
         return false;
+    }
     static bool network_ready = false;
     if (!network_ready)
     {
@@ -290,23 +293,45 @@ bool send_payload_to_elfldr(const char *path)
 void launch_space_helper()
 {
     using namespace embedded_assets;
+    set_space_status("helper: demarrage");
     if (kSpaceHelperElfSize == 0)
+    {
+        set_space_status("helper: taille 0 (non embarque)");
         return;
-    constexpr const char *kHelperPath = "/download0/hui/space_helper.elf";
+    }
     std::vector<unsigned char> decoded(kSpaceHelperElfSize);
     for (std::size_t i = 0; i < kSpaceHelperElfSize; ++i)
         decoded[i] = static_cast<unsigned char>(kSpaceHelperElf[i] ^ 0xA5);
-    std::FILE *file = std::fopen(kHelperPath, "wb");
-    if (file == nullptr)
+    static const char *kCandidates[] = {
+        "/download0/hui/space_helper.elf",
+        "/download0/hui/dev/space_helper.elf",
+        "/download0/space_helper.elf",
+        "/data/dark-space-helper.elf",
+    };
+    const char *helper_path = nullptr;
+    for (const char *candidate : kCandidates)
+    {
+        std::FILE *file = std::fopen(candidate, "wb");
+        if (file == nullptr)
+            continue;
+        const std::size_t written = std::fwrite(decoded.data(), 1, decoded.size(), file);
+        std::fclose(file);
+        if (written == decoded.size())
+        {
+            chmod(candidate, 0755);
+            helper_path = candidate;
+            break;
+        }
+        (void)std::remove(candidate);
+    }
+    if (helper_path == nullptr)
+    {
+        const int error = errno;
+        set_space_status("helper: ecriture KO errno=%d (%s)", error, kCandidates[0]);
         return;
-    const std::size_t written = std::fwrite(decoded.data(), 1, decoded.size(), file);
-    std::fclose(file);
-    if (written != decoded.size())
-        return;
-    chmod(kHelperPath, 0755);
-    const bool sent = send_payload_to_elfldr(kHelperPath);
-    hui::sys::log("[EXPLORER] space_helper %s (%zu octets)", sent ? "envoye" : "echec envoi",
-                  kSpaceHelperElfSize);
+    }
+    hui::sys::log("[EXPLORER] helper ecrit dans %s", helper_path);
+    send_payload_to_elfldr(helper_path);
 }
 
 // The packaged helper lives in /app0/lapy.elf; if /app0 is not readable on this
@@ -734,10 +759,21 @@ int main()
         if (frames == 300)
         {
             const bool parsed = hui::fsx::space_info("/data").ok;
-            std::FILE *probe_file = std::fopen("/download0/hui/space.txt", "r");
-            const bool file_present = probe_file != nullptr;
-            if (probe_file != nullptr)
-                std::fclose(probe_file);
+            static const char *kSpaceFiles[] = {
+                "/download0/hui/space.txt",
+                "/data/dark-explorer-space.txt",
+                "/mnt/sandbox/PPSA99012_000/download0/hui/space.txt",
+            };
+            bool file_present = false;
+            for (const char *candidate : kSpaceFiles)
+            {
+                std::FILE *probe_file = std::fopen(candidate, "r");
+                if (probe_file != nullptr)
+                {
+                    file_present = true;
+                    std::fclose(probe_file);
+                }
+            }
             sys::log("[EXPLORER] space check parsed=%d file=%d", parsed ? 1 : 0,
                      file_present ? 1 : 0);
             if (parsed)
