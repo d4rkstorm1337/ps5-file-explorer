@@ -66,6 +66,20 @@ constexpr double kCollectSeconds = 240.0;
 constexpr int kCaptureWidth = 480;
 constexpr int kCaptureHeight = 270;
 
+// Sits on the failure screen while repeating the reason as a PS5 toast, so a
+// black screen can still say which stage failed.
+[[noreturn]] void park_with(const char *message)
+{
+    hui::sys::log("[EXPLORER] parked: %s", message);
+    // Keep the reason on screen for about 20 seconds, then stay silent.
+    for (int i = 0; i < 8; ++i)
+    {
+        hui::sys::notify("Explorateur: %s", message);
+        hui::sys::sleep_us(2500000);
+    }
+    hui::sys::park();
+}
+
 void log_heap(std::uint64_t frames)
 {
     std::size_t live = 0;
@@ -159,12 +173,15 @@ int main()
     const auto launch_started = hui::sys::monotonic_us();
     using namespace hui;
     sys::log("[HUI] entry");
+    sys::notify("Explorateur PS5: demarrage...");
     // The file explorer needs the whole filesystem: ask the resident Lapy
     // service, or the packaged one-shot helper, before any thread starts.
     {
         const auto elev = elevation::request(elevation::Capability::filesystem);
         sys::log("[EXPLORER] elevation status=%d path=%s", static_cast<int>(elev),
                  elevation::path());
+        sys::notify("Explorateur: elevation %s (code %d)", elevation::path(),
+                    static_cast<int>(elev));
     }
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
 
@@ -175,8 +192,9 @@ int main()
     if (!open_display(display, &resolution))
     {
         sys::log("[HUI] fatal: display open failed");
-        sys::park();
+        park_with("ecran: init affichage EGL KO (voir app.log)");
     }
+    sys::notify("Explorateur: affichage OK");
 
     gfx::Renderer renderer;
     int language_code = 1;
@@ -203,8 +221,9 @@ int main()
         !load_font(renderer, "dejavu-serif.huifont", &serif, &fonts.serif))
     {
         sys::log("[HUI] fatal: renderer init failed");
-        sys::park();
+        park_with("ecran: init rendu OpenGL KO (voir app.log)");
     }
+    sys::notify("Explorateur: rendu OpenGL OK");
     demo::Catalog catalog;
     const std::int64_t art_start = sys::monotonic_us();
     if (!catalog.build_covers(renderer, fonts))
@@ -446,7 +465,7 @@ int main()
             sys::log("[HUI] fatal: swap failed frame=%llu error=%s",
                      static_cast<unsigned long long>(frames),
                      ps5::egl_error_name(display.last_error()));
-            sys::park();
+            park_with("ecran: swap EGL KO (voir app.log)");
         }
         ++frames;
         const std::int64_t presented = sys::monotonic_us();
@@ -460,6 +479,7 @@ int main()
             telemetry.first_present_ms = static_cast<float>(presented - launch_started) / 1000.0f;
             const bool hidden = sys::hide_splash_screen();
             sys::log("[HUI] ready splash_hidden=%d", hidden ? 1 : 0);
+            sys::notify("Explorateur PS5: pret");
             log_heap(frames);
         }
         else

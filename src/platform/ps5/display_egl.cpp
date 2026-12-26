@@ -70,6 +70,8 @@ void Display::fail(const char *operation)
     last_error_ = eglGetError();
     sys::log("[HUI] egl %s failed: %s (0x%04x)", operation, egl_error_name(last_error_),
              static_cast<unsigned>(last_error_));
+    sys::notify("Explorateur EGL: %s -> %s (0x%04x)", operation, egl_error_name(last_error_),
+                static_cast<unsigned>(last_error_));
 }
 
 bool Display::supports_display_modes()

@@ -5,6 +5,7 @@
 #include "platform/ps5/system.hpp"
 
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -13,6 +14,7 @@ extern "C"
 {
     int sceKernelDebugOutText(int channel, const char *text);
     int sceKernelUsleep(unsigned int microseconds);
+    int sceKernelSendNotificationRequest(int device, void *request, std::size_t size, int blocking);
     int sceSystemServiceHideSplashScreen(void);
     int sceSystemServiceLoadExec(const char *path, const char **arguments);
 }
@@ -45,6 +47,22 @@ void log(const char *format, ...)
     line[used + 1] = '\0';
     std::fputs(line, stdout);
     sceKernelDebugOutText(0, line);
+}
+
+struct NotificationRequest
+{
+    std::uint8_t reserved[45];
+    char message[3075];
+};
+
+void notify(const char *format, ...)
+{
+    NotificationRequest request{};
+    va_list arguments;
+    va_start(arguments, format);
+    std::vsnprintf(request.message, sizeof(request.message), format, arguments);
+    va_end(arguments);
+    (void)sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
 }
 
 bool hide_splash_screen()

@@ -16,6 +16,10 @@ std::int64_t monotonic_us();
 // mirrors it to klog so hardware runs can observe lifecycle markers live.
 void log(const char *format, ...) __attribute__((format(printf, 1, 2)));
 
+// Shows a PS5 system notification (toast) over the running title, for
+// diagnostics that must be readable even when the display stays black.
+void notify(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
 // Hides the system splash screen. Call once the first frame has been presented.
 bool hide_splash_screen();
 
