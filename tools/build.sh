@@ -95,6 +95,46 @@ dist="$root/dist"
 native="$root/tooling/native"
 tool="$build/host/ps5-native-tool"
 mkdir -p "$build/host" "$build/obj" "$dist"
+helper_dir=""
+if [[ $app_lapy_helper == 1 ]]; then
+    helper_dir="$build/lapy-helper/$title_id"
+    python3 "$root/tools/build-lapy-helper.py" "$title_id" "$helper_dir"
+fi
+embedded_header="$build/generated/embedded_assets.hpp"
+mkdir -p "$build/generated"
+python3 - "$root" "$embedded_header" "${helper_dir:+$helper_dir/lapy.elf}" <<'PYEMBED'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+out = Path(sys.argv[2])
+lapy = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+fonts = [
+    ("InterRegular", "assets/fonts/inter-regular.huifont"),
+    ("InterSemibold", "assets/fonts/inter-semibold.huifont"),
+    ("Montserrat", "assets/fonts/montserrat-medium.huifont"),
+    ("Mono", "assets/fonts/dejavu-sans-mono.huifont"),
+    ("Pixel", "assets/fonts/press-start-2p.huifont"),
+    ("Hand", "assets/fonts/patrick-hand.huifont"),
+    ("Serif", "assets/fonts/dejavu-serif.huifont"),
+]
+lines = ["// Generated at build time: embedded fonts and Lapy helper fallback.",
+         "#pragma once", "#include <cstddef>", "namespace embedded_assets {"]
+def emit(name, data):
+    lines.append(f"inline constexpr unsigned char {name}[] = {{")
+    for i in range(0, len(data), 24):
+        lines.append("    " + ",".join(str(b) for b in data[i:i + 24]) + ",")
+    lines.append("};")
+    lines.append(f"inline constexpr std::size_t {name}Size = {len(data)};")
+for ident, rel in fonts:
+    emit("kFont" + ident, (root / rel).read_bytes())
+if lapy is not None and lapy.is_file():
+    emit("kLapyElf", lapy.read_bytes())
+else:
+    lines.append("inline constexpr unsigned char kLapyElf[] = {0};")
+    lines.append("inline constexpr std::size_t kLapyElfSize = 0;")
+lines.append("} // namespace embedded_assets")
+out.write_text("\n".join(lines) + "\n")
+PYEMBED
 bash "$root/tools/build-host-tools.sh"
 source "$root/tools/ninja-build.sh"
 ninja_begin "$build/app.ninja"
@@ -185,9 +225,11 @@ for source in "${sources[@]}"; do
             echo "invalid include path: $include" >&2; exit 2;
         }
         args+=("-I$root/$include")
+args+=("-I$build/generated")
     done
     args+=("${pacbrew_cflags[@]}")
     ninja_inputs=("$root/$source" "$root/tooling/prospero-clang18" "$target_compiler")
+[[ $source != src/main.cpp ]] || ninja_inputs+=("$embedded_header")
     ninja_edge CC "$object" env PS5_PAYLOAD_SDK="$sdk_root" \
         PS5_CLANG="$target_compiler" USE_CCACHE="${USE_CCACHE:-1}" \
         sh "$root/tooling/prospero-clang18" "${args[@]}" \
@@ -284,12 +326,10 @@ for dir in "$app/assets/audio/music" "$app"/assets/audio/sfx/*/; do
 done
 
 if [[ $app_lapy_helper == 1 ]]; then
-    helper="$build/lapy-helper/$title_id"
-    python3 "$root/tools/build-lapy-helper.py" "$title_id" "$helper"
-    cp "$helper/lapy.elf" "$app/lapy.elf"
-    cp "$helper/lapy-manifest.json" "$app/lapy-manifest.json"
+    cp "$helper_dir/lapy.elf" "$app/lapy.elf"
+    cp "$helper_dir/lapy-manifest.json" "$app/lapy-manifest.json"
     mkdir -p "$app/licenses"
-    cp "$helper/Lapy-MIT.txt" "$app/licenses/Lapy-MIT.txt"
+    cp "$helper_dir/Lapy-MIT.txt" "$app/licenses/Lapy-MIT.txt"
     python3 - "$app" <<'PY'
 import hashlib, json, pathlib, sys
 app = pathlib.Path(sys.argv[1])

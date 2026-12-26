@@ -26,9 +26,13 @@
 #include "platform/ps5/system.hpp"
 #include "ui/fonts.hpp"
 #include "core/localization.hpp"
+#include "embedded_assets.hpp"
 
 #include <cerrno>
 #include <cstring>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <GL/glcorearb.h>
 
 #include <cstddef>
@@ -112,6 +116,95 @@ bool open_display(hui::ps5::Display &display, int *resolution)
 
 char g_font_error[256] = {};
 
+struct EmbeddedBlob
+{
+    const unsigned char *data = nullptr;
+    std::size_t size = 0;
+};
+
+EmbeddedBlob embedded_font(const char *name)
+{
+    using namespace embedded_assets;
+    if (std::strcmp(name, "inter-regular.huifont") == 0)
+        return {kFontInterRegular, kFontInterRegularSize};
+    if (std::strcmp(name, "inter-semibold.huifont") == 0)
+        return {kFontInterSemibold, kFontInterSemiboldSize};
+    if (std::strcmp(name, "montserrat-medium.huifont") == 0)
+        return {kFontMontserrat, kFontMontserratSize};
+    if (std::strcmp(name, "dejavu-sans-mono.huifont") == 0)
+        return {kFontMono, kFontMonoSize};
+    if (std::strcmp(name, "press-start-2p.huifont") == 0)
+        return {kFontPixel, kFontPixelSize};
+    if (std::strcmp(name, "patrick-hand.huifont") == 0)
+        return {kFontHand, kFontHandSize};
+    if (std::strcmp(name, "dejavu-serif.huifont") == 0)
+        return {kFontSerif, kFontSerifSize};
+    return {};
+}
+
+// Writes a small probe of /app0 to the app log and to /download0/hui/dev/paths.log.
+void probe_paths()
+{
+    struct stat status
+    {
+    };
+    const auto has = [&status](const char *path)
+    { return ::stat(path, &status) == 0 ? 1 : 0; };
+    char line[256];
+    std::snprintf(line, sizeof(line), "app0=%d font=%d lapy=%d dl0=%d", has("/app0"),
+                  has("/app0/assets/fonts/inter-regular.huifont"), has("/app0/lapy.elf"),
+                  has("/download0"));
+    hui::sys::log("[EXPLORER] probe %s", line);
+    hui::sys::notify("Probe: %s", line);
+    std::FILE *out = std::fopen("/download0/hui/dev/paths.log", "w");
+    if (out == nullptr)
+        return;
+    std::fprintf(out, "%s\n", line);
+    for (const char *folder : {"/", "/app0"})
+    {
+        DIR *dir = opendir(folder);
+        if (dir == nullptr)
+            continue;
+        std::fprintf(out, "%s :", folder);
+        for (;;)
+        {
+            struct dirent *entry = readdir(dir);
+            if (entry == nullptr)
+                break;
+            std::fprintf(out, " %s", entry->d_name);
+        }
+        std::fprintf(out, "\n");
+        closedir(dir);
+    }
+    std::fclose(out);
+}
+
+// The packaged helper lives in /app0/lapy.elf; if /app0 is not readable on this
+// firmware, fall back to the copy embedded in eboot.bin written to /download0.
+bool prepare_helper(std::string &helper_path)
+{
+    helper_path = "/app0/lapy.elf";
+    if (std::FILE *probe = std::fopen(helper_path.c_str(), "rb"))
+    {
+        std::fclose(probe);
+        return true;
+    }
+    using namespace embedded_assets;
+    if (kLapyElfSize == 0)
+        return false;
+    helper_path = "/download0/hui/lapy.elf";
+    std::FILE *file = std::fopen(helper_path.c_str(), "wb");
+    if (file == nullptr)
+        return false;
+    const std::size_t written = std::fwrite(kLapyElf, 1, kLapyElfSize, file);
+    std::fclose(file);
+    if (written != kLapyElfSize)
+        return false;
+    chmod(helper_path.c_str(), 0755);
+    hui::sys::log("[EXPLORER] helper Lapy embarque ecrit dans %s", helper_path.c_str());
+    return true;
+}
+
 bool load_font(hui::gfx::Renderer &renderer, const char *name, hui::gfx::Font *font,
                hui::ui::FontRef *ref)
 {
@@ -120,10 +213,17 @@ bool load_font(hui::gfx::Renderer &renderer, const char *name, hui::gfx::Font *f
     if (!hui::save::read_file(path, &data))
     {
         const int error = errno;
-        hui::sys::log("[HUI] font %s read failed errno=%d (%s)", name, error, path.c_str());
-        std::snprintf(g_font_error, sizeof(g_font_error), "police %s: lecture KO errno=%d",
+        const EmbeddedBlob blob = embedded_font(name);
+        if (blob.data == nullptr)
+        {
+            hui::sys::log("[HUI] font %s read failed errno=%d (%s)", name, error, path.c_str());
+            std::snprintf(g_font_error, sizeof(g_font_error), "police %s: lecture KO errno=%d",
+                          name, error);
+            return false;
+        }
+        data.assign(reinterpret_cast<const char *>(blob.data), blob.size);
+        hui::sys::log("[EXPLORER] font %s: /app0 illisible errno=%d, police embarquee utilisee",
                       name, error);
-        return false;
     }
     if (!font->load(data))
     {
@@ -187,10 +287,15 @@ int main()
     using namespace hui;
     sys::log("[HUI] entry");
     sys::notify("Explorateur PS5: demarrage...");
+    probe_paths();
     // The file explorer needs the whole filesystem: ask the resident Lapy
     // service, or the packaged one-shot helper, before any thread starts.
     {
-        const auto elev = elevation::request(elevation::Capability::filesystem);
+        std::string helper_path;
+        prepare_helper(helper_path);
+        const auto elev = elevation::request(elevation::Capability::filesystem,
+                                             helper_path.empty() ? "/app0/lapy.elf"
+                                                                 : helper_path.c_str());
         sys::log("[EXPLORER] elevation status=%d path=%s", static_cast<int>(elev),
                  elevation::path());
         sys::notify("Explorateur: elevation %s (code %d)", elevation::path(),
