@@ -5,6 +5,7 @@
 #include "core/save_file.hpp"
 
 #include <cerrno>
+#include <cstdio>
 #include <dirent.h>
 #include <cstring>
 #include <fcntl.h>
@@ -157,35 +158,40 @@ std::string write_atomic(const std::string &path, std::string_view data)
 
 bool read_file(const std::string &path, std::string *data, std::size_t max_bytes)
 {
-    const int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0)
+    // stdio on purpose: its PS5 implementation handles /app0 assets on every
+    // firmware, while the raw open/read pair observed on 4.xx can fail.
+    std::FILE *file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
         return false;
     std::string buffer;
-    char chunk[4096];
+    char chunk[8192];
     for (;;)
     {
-        const ssize_t result = ::read(fd, chunk, sizeof(chunk));
-        if (result < 0)
+        const std::size_t got = std::fread(chunk, 1, sizeof(chunk), file);
+        if (got > 0)
         {
-            if (errno == EINTR)
-                continue;
-            ::close(fd);
-            return false;
+            buffer.append(chunk, got);
+            if (buffer.size() > max_bytes)
+            {
+                std::fclose(file);
+                return false;
+            }
         }
-        if (result == 0)
-            break;
-        buffer.append(chunk, static_cast<std::size_t>(result));
-        if (buffer.size() > max_bytes)
+        if (got < sizeof(chunk))
         {
-            ::close(fd);
-            return false;
+            if (std::ferror(file))
+            {
+                std::fclose(file);
+                errno = EIO;
+                return false;
+            }
+            break;
         }
     }
-    ::close(fd);
+    std::fclose(file);
     *data = std::move(buffer);
     return true;
 }
-
 bool ensure_directory(const std::string &path)
 {
     if (::mkdir(path.c_str(), 0755) == 0 || errno == EEXIST)
