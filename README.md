@@ -17,9 +17,11 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   PS5** pour `/system`, `/user`, `/mnt`…, `/user` et `/user/home`, clés USB
   `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application `/download0`,
   `/app0`), fil d'Ariane, tri par nom / taille / date / type,
-  aperçu de l'élément ciblé. Jauge d'espace libre sur PC uniquement : désactivée
-  sur PS5 (FW 4.xx) car `statvfs`, `statfs` et
-  `sceShellCoreUtilGetFreeSizeOfUserPartition` font tous planter le titre natif.
+  aperçu de l'élément ciblé, jauge d'espace libre. Sur PS5 (FW 4.xx), les
+  appels `statvfs`/`statfs` directs font planter le titre natif : l'espace est
+  mesuré par un petit payload `space_helper.elf` **embarqué dans le pkg**,
+  lancé via elfldr (port 9021), qui écrit `/download0/hui/space.txt` ; sans
+  elfldr la jauge reste sur « Espace inconnu ».
 - **Sélection multiple** avec Carré, barre de sélection (nombre + taille des
   fichiers), menu contextuel.
 - **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).
@@ -147,6 +149,7 @@ tests/unit/explorer_fs_test.cpp   tests de la couche fichiers
 tests/unit/explorer_ui_test.cpp   tests de l'écran (copie, déplacement, suppression, prompt)
 tools/make-explorer-fixture.sh    arbre de démonstration pour l'aperçu PC
 tools/build-lapy-helper.py        helper Lapy exact-titre (titre PPSA99012)
+tools/space_helper.c              payload d'espace disque (statfs), embarqué dans eboot
 build-fpkg.sh                     build natif + FPKG FW 4.00
 ```
 

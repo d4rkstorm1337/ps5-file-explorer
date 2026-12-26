@@ -594,14 +594,66 @@ std::vector<Place> discover_places()
     return places;
 }
 
+#ifdef __PROSPERO__
+namespace
+{
+bool space_from_result_file(const std::string &path, SpaceInfo &out)
+{
+    static const char *kCandidates[] = {
+        "/download0/hui/space.txt",
+        "/mnt/sandbox/PPSA99012_000/download0/hui/space.txt",
+        "/data/dark-explorer-space.txt",
+    };
+    std::size_t best_length = 0;
+    bool found = false;
+    SpaceInfo best;
+    for (const char *candidate : kCandidates)
+    {
+        std::FILE *file = std::fopen(candidate, "r");
+        if (file == nullptr)
+            continue;
+        char line[384];
+        while (std::fgets(line, sizeof(line), file) != nullptr)
+        {
+            char entry[256];
+            unsigned long long free_bytes = 0;
+            unsigned long long total_bytes = 0;
+            if (std::sscanf(line, "%255s %llu %llu", entry, &free_bytes, &total_bytes) != 3 ||
+                total_bytes == 0)
+                continue;
+            const std::size_t length = std::strlen(entry);
+            const bool matches =
+                path == entry ||
+                (length == 1 && entry[0] == '/') ||
+                (path.size() > length && path.compare(0, length, entry) == 0 &&
+                 path[length] == '/');
+            if (!matches || length < best_length)
+                continue;
+            best_length = length;
+            best.free = static_cast<std::uint64_t>(free_bytes);
+            best.total = static_cast<std::uint64_t>(total_bytes);
+            best.ok = true;
+            found = true;
+        }
+        std::fclose(file);
+        if (found)
+            break;
+    }
+    if (found)
+        out = best;
+    return found;
+}
+} // namespace
+#endif
+
 SpaceInfo space_info(const std::string &path)
 {
     SpaceInfo info;
 #ifdef __PROSPERO__
-    // On firmware 4.xx every disk-space query crashes the native title
-    // (statvfs, statfs and sceShellCoreUtilGetFreeSizeOfUserPartition).
-    // Keep the gauge unavailable rather than risk the application.
-    (void)path;
+    // The helper payload (space_helper.elf, launched through elfldr) writes
+    // PATH FREE TOTAL lines; the app just reads the result file. Direct
+    // statvfs/statfs calls crash the native app on firmware 4.xx.
+    (void)space_from_result_file(path, info);
 #else
     struct statvfs st
     {

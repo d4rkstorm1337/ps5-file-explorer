@@ -18,6 +18,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef __PROSPERO__
+extern "C" void explorer_refresh_space();
+#endif
+
 namespace hui::concepts
 {
 namespace
@@ -1345,6 +1349,9 @@ class Explorer final : public app::Concept
         layer_ = Layer::none;
         job_cancel_sent_ = false;
         reload_current();
+#ifdef __PROSPERO__
+        explorer_refresh_space();
+#endif
         char text[256];
         if (progress.cancelled)
         {

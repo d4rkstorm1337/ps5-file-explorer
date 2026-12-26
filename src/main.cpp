@@ -30,8 +30,12 @@
 
 #include <cerrno>
 #include <cstring>
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <GL/glcorearb.h>
 
@@ -178,6 +182,92 @@ void probe_paths()
     std::fclose(out);
 }
 
+bool send_payload_to_elfldr(const char *path)
+{
+    std::FILE *file = std::fopen(path, "rb");
+    if (file == nullptr)
+        return false;
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+    {
+        std::fclose(file);
+        return false;
+    }
+    struct timeval timeout
+    {
+    };
+    timeout.tv_sec = 2;
+    timeout.tv_usec = 0;
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    struct sockaddr_in endpoint
+    {
+    };
+    endpoint.sin_len = static_cast<unsigned char>(sizeof(endpoint));
+    endpoint.sin_family = AF_INET;
+    endpoint.sin_port = htons(9021);
+    endpoint.sin_addr.s_addr = htonl(0x7f000001u);
+    if (::connect(fd, reinterpret_cast<const struct sockaddr *>(&endpoint), sizeof(endpoint)) !=
+        0)
+    {
+        ::close(fd);
+        std::fclose(file);
+        return false;
+    }
+    bool ok = true;
+    unsigned char buffer[4096];
+    for (;;)
+    {
+        const std::size_t got = std::fread(buffer, 1, sizeof(buffer), file);
+        if (got == 0)
+            break;
+        std::size_t sent = 0;
+        while (sent < got)
+        {
+            const ssize_t count =
+                ::send(fd, buffer + sent, got - sent, 0);
+            if (count <= 0)
+            {
+                ok = false;
+                break;
+            }
+            sent += static_cast<std::size_t>(count);
+        }
+        if (!ok)
+            break;
+    }
+    if (std::ferror(file))
+        ok = false;
+    std::fclose(file);
+    ::close(fd);
+    return ok;
+}
+
+// Writes the embedded space-probe payload to /download0 and sends it to the
+// local elfldr (port 9021). The payload runs outside this process, so its
+// statfs calls cannot crash the app.
+void launch_space_helper()
+{
+    using namespace embedded_assets;
+    if (kSpaceHelperElfSize == 0)
+        return;
+    constexpr const char *kHelperPath = "/download0/hui/space_helper.elf";
+    std::vector<unsigned char> decoded(kSpaceHelperElfSize);
+    for (std::size_t i = 0; i < kSpaceHelperElfSize; ++i)
+        decoded[i] = static_cast<unsigned char>(kSpaceHelperElf[i] ^ 0xA5);
+    std::FILE *file = std::fopen(kHelperPath, "wb");
+    if (file == nullptr)
+        return;
+    const std::size_t written = std::fwrite(decoded.data(), 1, decoded.size(), file);
+    std::fclose(file);
+    if (written != decoded.size())
+        return;
+    chmod(kHelperPath, 0755);
+    const bool sent = send_payload_to_elfldr(kHelperPath);
+    hui::sys::log("[EXPLORER] space_helper %s (%zu octets)", sent ? "envoye" : "echec envoi",
+                  kSpaceHelperElfSize);
+}
+
 // The packaged helper lives in /app0/lapy.elf; if /app0 is not readable on this
 // firmware, fall back to the copy embedded in eboot.bin written to /download0.
 bool prepare_helper(std::string &helper_path)
@@ -283,6 +373,11 @@ bool save_picture(const std::string &path, int width, int height)
 
 } // namespace
 
+extern "C" void explorer_refresh_space()
+{
+    launch_space_helper();
+}
+
 int main()
 {
     const auto launch_started = hui::sys::monotonic_us();
@@ -300,6 +395,7 @@ int main()
         sys::log("[EXPLORER] elevation status=%d path=%s", static_cast<int>(elev),
                  elevation::path());
     }
+    launch_space_helper();
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
 
     // The display opens at the saved resolution (1080p if that fails).

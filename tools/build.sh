@@ -100,14 +100,20 @@ if [[ $app_lapy_helper == 1 ]]; then
     helper_dir="$build/lapy-helper/$title_id"
     python3 "$root/tools/build-lapy-helper.py" "$title_id" "$helper_dir"
 fi
+space_helper="$build/space_helper.elf"
+PS5_PAYLOAD_SDK="$sdk_root" LLVM_CONFIG="${LLVM_CONFIG:-/usr/bin/llvm-config}" \
+    PS5_CLANG="${PS5_CLANG:-clang}" \
+    "$sdk_root/bin/prospero-clang" -O2 -Wall -Wextra -o "$space_helper" \
+    "$root/tools/space_helper.c"
 embedded_header="$build/generated/embedded_assets.hpp"
 mkdir -p "$build/generated"
-python3 - "$root" "$embedded_header" "${helper_dir:+$helper_dir/lapy.elf}" <<'PYEMBED'
+python3 - "$root" "$embedded_header" "${helper_dir:+$helper_dir/lapy.elf}" "$space_helper" <<'PYEMBED'
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
 out = Path(sys.argv[2])
 lapy = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+space_helper = Path(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
 fonts = [
     ("InterRegular", "assets/fonts/inter-regular.huifont"),
     ("InterSemibold", "assets/fonts/inter-semibold.huifont"),
@@ -135,6 +141,11 @@ if lapy is not None and lapy.is_file():
 else:
     lines.append("inline constexpr unsigned char kLapyElf[] = {0};")
     lines.append("inline constexpr std::size_t kLapyElfSize = 0;")
+if space_helper is not None and space_helper.is_file():
+    emit("kSpaceHelperElf", bytes(b ^ 0xA5 for b in space_helper.read_bytes()))
+else:
+    lines.append("inline constexpr unsigned char kSpaceHelperElf[] = {0};")
+    lines.append("inline constexpr std::size_t kSpaceHelperElfSize = 0;")
 lines.append("} // namespace embedded_assets")
 out.write_text("\n".join(lines) + "\n")
 PYEMBED
