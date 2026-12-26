@@ -246,7 +246,7 @@ bool copy_file(Worker &worker, const std::string &src, const std::string &dst,
         worker.fail(dst + " : " + reason);
         return false;
     }
-    char buffer[64 * 1024];
+    char buffer[16 * 1024];
     bool ok = true;
     for (;;)
     {
@@ -799,8 +799,11 @@ std::string destination_problem(const std::vector<std::string> &sources, bool mo
 Job::~Job()
 {
     cancel();
-    if (worker_.joinable())
-        worker_.join();
+    if (worker_started_)
+    {
+        (void)pthread_join(worker_, nullptr);
+        worker_started_ = false;
+    }
 }
 
 bool Job::start(JobType type, std::vector<std::string> sources, const std::string &dest_dir)
@@ -820,8 +823,11 @@ bool Job::start(JobType type, std::vector<std::string> sources, const std::strin
         return false;
     }
     cancel();
-    if (worker_.joinable())
-        worker_.join();
+    if (worker_started_)
+    {
+        (void)pthread_join(worker_, nullptr);
+        worker_started_ = false;
+    }
     {
         std::lock_guard<std::mutex> lock(mutex_);
         progress_ = {};
@@ -848,7 +854,27 @@ bool Job::start(JobType type, std::vector<std::string> sources, const std::strin
         }
     }
     cancel_.store(false);
-    worker_ = std::thread(&Job::run, this, type, std::move(sources), dest_dir);
+    job_type_ = type;
+    job_sources_ = std::move(sources);
+    job_dest_ = dest_dir;
+    // The native app's default thread stack is too small for recursive copies
+    // and the copy buffer on firmware 4.xx: reserve 1 MiB explicitly.
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0)
+        return false;
+    (void)pthread_attr_setstacksize(&attributes, 1024 * 1024);
+    const int created = pthread_create(&worker_, &attributes, &Job::thread_entry, this);
+    (void)pthread_attr_destroy(&attributes);
+    if (created != 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        progress_.done = true;
+        progress_.active = false;
+        progress_.failed = true;
+        progress_.error = "Impossible de démarrer le thread de copie";
+        return false;
+    }
+    worker_started_ = true;
     return true;
 }
 
@@ -871,9 +897,11 @@ bool Job::finished() const
 
 void Job::reap()
 {
-    cancel_.store(false);
-    if (worker_.joinable())
-        worker_.join();
+    if (worker_started_)
+    {
+        (void)pthread_join(worker_, nullptr);
+        worker_started_ = false;
+    }
 }
 
 void Job::set_error(const std::string &message)
@@ -883,8 +911,17 @@ void Job::set_error(const std::string &message)
         progress_.error = message;
 }
 
-void Job::run(JobType type, std::vector<std::string> sources, std::string dest_dir)
+void *Job::thread_entry(void *self)
 {
+    static_cast<Job *>(self)->run();
+    return nullptr;
+}
+
+void Job::run()
+{
+    const JobType type = job_type_;
+    const std::vector<std::string> &sources = job_sources_;
+    const std::string &dest_dir = job_dest_;
     Worker worker;
     worker.mutex = &mutex_;
     worker.progress = &progress_;

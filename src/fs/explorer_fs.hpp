@@ -4,8 +4,8 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <pthread.h>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace hui::fsx
@@ -133,10 +133,15 @@ class Job
     void reap();
 
   private:
-    void run(JobType type, std::vector<std::string> sources, std::string dest_dir);
+    static void *thread_entry(void *self);
+    void run();
     void set_error(const std::string &message);
 
-    std::thread worker_;
+    pthread_t worker_{};
+    bool worker_started_ = false;
+    JobType job_type_ = JobType::copy;
+    std::vector<std::string> job_sources_;
+    std::string job_dest_;
     mutable std::mutex mutex_;
     JobProgress progress_;
     std::atomic<bool> cancel_{false};
