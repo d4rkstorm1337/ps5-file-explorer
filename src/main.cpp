@@ -353,14 +353,15 @@ int main()
         park_with(g_font_error);
     sys::notify("Explorateur: rendu OpenGL OK");
     demo::Catalog catalog;
-    const std::int64_t art_start = sys::monotonic_us();
-    if (!catalog.build_covers(renderer, fonts))
-        sys::log("[HUI] cover art failed; designs draw without it");
-    sys::log("[HUI] cover art %zu covers in %lld ms", catalog.size(),
-             static_cast<long long>((sys::monotonic_us() - art_start) / 1000));
+    // The explorer draws its own file icons; the showcase's 25 rendered cover
+    // textures are unused here and are skipped on 4.xx-startup grounds.
+    sys::log("[EXPLORER] cover art skipped for the explorer");
+    sys::notify("E2 catalogue OK");
 
     ps5::Pad pad;
-    pad.open();
+    const bool pad_open = pad.open();
+    sys::log("[EXPLORER] pad open=%d", pad_open ? 1 : 0);
+    sys::notify("E3 manette %s", pad_open ? "OK" : "KO");
     InputTracker tracker;
     std::array<ps5::Pad, 3> guests;
     std::array<InputTracker, 3> guest_inputs;
@@ -373,13 +374,17 @@ int main()
     const int tracks = music.init(mixer, std::string(kAssets) + "/audio/music",
                                   static_cast<std::uint64_t>(sys::monotonic_us()));
     sys::log("[HUI] music songs=%d", tracks);
+    sys::notify("E4 musique %d titres", tracks);
     ps5::AudioOut audio_out;
-    audio_out.start(mixer);
+    const bool audio_started = audio_out.start(mixer);
+    sys::log("[EXPLORER] audio start=%d", audio_started ? 1 : 0);
+    sys::notify("E5 audio %s", audio_started ? "OK" : "KO");
     audio::SoundBank sounds;
     const auto bank = sounds.load(std::string(kAssets) + "/audio/sfx");
     sys::log("[HUI] sounds files=%d rejected=%d", bank.files, bank.rejected);
     for (const std::string &error : bank.errors)
         sys::log("[HUI] sound rejected %s", error.c_str());
+    sys::notify("E6 sons %d", bank.files);
 
     std::int64_t upload_us = 0;
     gfx::ArtworkCache artwork(
@@ -394,12 +399,14 @@ int main()
         [](std::uint32_t handle) { glDeleteTextures(1, &handle); }, {.max_dimension = 1920});
     for (auto *face : {&semibold, &display_font, &mono, &pixel, &hand, &serif})
         face->add_fallback(&regular, fonts.regular.texture);
+    sys::notify("E7 artwork OK");
     app::Shell shell(fonts, catalog, kDataRoot, renderer.glass_texture(), &artwork,
                      "/app0/assets/artwork");
     const std::string version = release_version(read_content_version("/app0/sce_sys/param.json"));
     shell.set_version(version);
     sys::log("[HUI] version %s designs=%zu", version.empty() ? "unknown" : version.c_str(),
              shell.concept_count());
+    sys::notify("E8 interface OK");
 
     // A tour request turns this launch into an unattended validation run:
     // every design is shown with scripted input, pictures and a report are
@@ -438,6 +445,7 @@ int main()
         }
     };
     poll_request();
+    sys::notify("E9 boucle");
     double collect_wait = -1.0; // seconds a finished tour has waited to be collected
 
     std::int64_t previous = sys::monotonic_us();
