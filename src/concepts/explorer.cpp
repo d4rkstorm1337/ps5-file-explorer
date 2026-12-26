@@ -20,6 +20,7 @@
 
 #ifdef __PROSPERO__
 extern "C" void explorer_refresh_space();
+extern "C" const char *explorer_space_status();
 #endif
 
 namespace hui::concepts
@@ -1790,9 +1791,17 @@ class Explorer final : public app::Concept
         }
         else
         {
+#ifdef __PROSPERO__
+            const char *status = explorer_space_status();
+            std::snprintf(text, sizeof(text), "%s", status != nullptr && status[0] != '\0'
+                                                       ? status
+                                                       : "Espace indisponible");
+#else
             std::snprintf(text, sizeof(text), "Espace indisponible");
+#endif
         }
-        ui::text(list, fonts.regular, text, kPreviewX + 20, 151, 20, kInk.with_alpha(0.6f));
+        fit_text(list, fonts.regular, text, kPreviewX + 20, 151, 19, kInk.with_alpha(0.65f),
+                 kPreviewW - 20.0f, gfx::Align::left);
         list.pop_opacity();
     }
 

@@ -30,6 +30,7 @@
 #include "embedded_assets.hpp"
 
 #include <cerrno>
+#include <cstdarg>
 #include <cstring>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -177,6 +178,17 @@ void probe_paths()
     std::fclose(out);
 }
 
+char g_space_status[200] = "helper: non lance";
+const char *g_space_net_detail = "";
+
+void set_space_status(const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    std::vsnprintf(g_space_status, sizeof(g_space_status), format, arguments);
+    va_end(arguments);
+}
+
 extern "C"
 {
     int sceNetInit(void);
@@ -210,11 +222,16 @@ bool send_payload_to_elfldr(const char *path)
         const int pool = sceNetPoolCreate("dark-explorer", 64 * 1024, 0);
         hui::sys::log("[EXPLORER] net init=0x%08x pool=%d", static_cast<unsigned>(net_init),
                       pool);
+        static char detail[80];
+        std::snprintf(detail, sizeof(detail), "net=0x%08x pool=%d",
+                      static_cast<unsigned>(net_init), pool);
+        g_space_net_detail = detail;
         network_ready = true;
     }
     const int sock = sceNetSocket("space_helper", 2, 1, 6);
     if (sock < 0)
     {
+        set_space_status("helper: socket KO (%s)", g_space_net_detail);
         std::fclose(file);
         return false;
     }
@@ -229,7 +246,11 @@ bool send_payload_to_elfldr(const char *path)
                                static_cast<std::uint16_t>((port << 8) | (port >> 8)),
                                0x0100007f, 0, {0}};
     bool ok = false;
-    if (configured && sceNetConnect(sock, &endpoint, sizeof(endpoint)) >= 0)
+    const int connect_result = configured ? sceNetConnect(sock, &endpoint, sizeof(endpoint)) : -999;
+    if (connect_result < 0)
+        set_space_status("helper: connect 9021 KO (%d, %s)", connect_result,
+                         g_space_net_detail);
+    if (connect_result >= 0)
     {
         ok = true;
         unsigned char buffer[4096];
@@ -258,6 +279,8 @@ bool send_payload_to_elfldr(const char *path)
         ok = false;
     std::fclose(file);
     sceNetSocketClose(sock);
+    if (connect_result >= 0)
+        set_space_status(ok ? "helper: envoye OK" : "helper: envoi KO");
     return ok;
 }
 
@@ -284,7 +307,6 @@ void launch_space_helper()
     const bool sent = send_payload_to_elfldr(kHelperPath);
     hui::sys::log("[EXPLORER] space_helper %s (%zu octets)", sent ? "envoye" : "echec envoi",
                   kSpaceHelperElfSize);
-    hui::sys::notify("Espace helper: envoi %s", sent ? "OK" : "KO");
 }
 
 // The packaged helper lives in /app0/lapy.elf; if /app0 is not readable on this
@@ -395,6 +417,11 @@ bool save_picture(const std::string &path, int width, int height)
 extern "C" void explorer_refresh_space()
 {
     launch_space_helper();
+}
+
+extern "C" const char *explorer_space_status()
+{
+    return g_space_status;
 }
 
 int main()
@@ -713,10 +740,15 @@ int main()
                 std::fclose(probe_file);
             sys::log("[EXPLORER] space check parsed=%d file=%d", parsed ? 1 : 0,
                      file_present ? 1 : 0);
-            sys::notify("Espace: %s",
-                        parsed ? "valeurs OK"
-                               : (file_present ? "fichier present mais illisible"
-                                               : "fichier absent (helper non execute)"));
+            if (parsed)
+                set_space_status("espace: valeurs OK");
+            else
+            {
+                char previous[200];
+                std::snprintf(previous, sizeof(previous), "%s", g_space_status);
+                set_space_status("%s / %s", previous,
+                                 file_present ? "fichier present, parse KO" : "fichier absent");
+            }
         }
         const std::int64_t presented = sys::monotonic_us();
         const float frame_ms = static_cast<float>(presented - previous) / 1000.0f;
