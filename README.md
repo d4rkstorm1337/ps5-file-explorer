@@ -17,10 +17,9 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   PS5** pour `/system`, `/user`, `/mnt`…, `/user` et `/user/home`, clés USB
   `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application `/download0`,
   `/app0`), fil d'Ariane, tri par nom / taille / date / type,
-  aperçu de l'élément ciblé, jauge d'espace libre. Sur PS5, l'espace du
-  stockage interne vient de `sceShellCoreUtilGetFreeSizeOfUserPartition`
-  (`statvfs`/`statfs` bruts font planter le titre en FW 4.xx) ; les volumes
-  USB/externes affichent « Espace inconnu » pour l'instant.
+  aperçu de l'élément ciblé. Jauge d'espace libre sur PC uniquement : désactivée
+  sur PS5 (FW 4.xx) car `statvfs`, `statfs` et
+  `sceShellCoreUtilGetFreeSizeOfUserPartition` font tous planter le titre natif.
 - **Sélection multiple** avec Carré, barre de sélection (nombre + taille des
   fichiers), menu contextuel.
 - **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).

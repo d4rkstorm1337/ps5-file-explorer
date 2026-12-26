@@ -15,11 +15,6 @@
 #include <utime.h>
 #include <unistd.h>
 
-#ifdef __PROSPERO__
-extern "C" int sceShellCoreUtilGetFreeSizeOfUserPartition(std::uint64_t *free_size,
-                                                          std::uint64_t *total_size);
-#endif
-
 namespace hui::fsx
 {
 namespace
@@ -603,20 +598,10 @@ SpaceInfo space_info(const std::string &path)
 {
     SpaceInfo info;
 #ifdef __PROSPERO__
-    // Raw statvfs/statfs crash the native app on firmware 4.xx. The user
-    // partition free/total sizes from SystemService are safe and cover the
-    // internal drive; removable volumes stay unavailable for now.
-    if (path.empty() || path.rfind("/mnt/", 0) == 0)
-        return info;
-    std::uint64_t free_bytes = 0;
-    std::uint64_t total_bytes = 0;
-    if (sceShellCoreUtilGetFreeSizeOfUserPartition(&free_bytes, &total_bytes) == 0 &&
-        total_bytes > 0)
-    {
-        info.free = free_bytes;
-        info.total = total_bytes;
-        info.ok = true;
-    }
+    // On firmware 4.xx every disk-space query crashes the native title
+    // (statvfs, statfs and sceShellCoreUtilGetFreeSizeOfUserPartition).
+    // Keep the gauge unavailable rather than risk the application.
+    (void)path;
 #else
     struct statvfs st
     {
