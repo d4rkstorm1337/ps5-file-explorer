@@ -155,7 +155,6 @@ void probe_paths()
                   has("/app0/assets/fonts/inter-regular.huifont"), has("/app0/lapy.elf"),
                   has("/download0"));
     hui::sys::log("[EXPLORER] probe %s", line);
-    hui::sys::notify("Probe: %s", line);
     std::FILE *out = std::fopen("/download0/hui/dev/paths.log", "w");
     if (out == nullptr)
         return;
@@ -289,7 +288,6 @@ int main()
     const auto launch_started = hui::sys::monotonic_us();
     using namespace hui;
     sys::log("[HUI] entry");
-    sys::notify("Explorateur PS5: demarrage...");
     probe_paths();
     // The file explorer needs the whole filesystem: ask the resident Lapy
     // service, or the packaged one-shot helper, before any thread starts.
@@ -301,8 +299,6 @@ int main()
                                                                  : helper_path.c_str());
         sys::log("[EXPLORER] elevation status=%d path=%s", static_cast<int>(elev),
                  elevation::path());
-        sys::notify("Explorateur: elevation %s (code %d)", elevation::path(),
-                    static_cast<int>(elev));
     }
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
 
@@ -315,7 +311,6 @@ int main()
         sys::log("[HUI] fatal: display open failed");
         park_with("ecran: init affichage EGL KO (voir app.log)");
     }
-    sys::notify("Explorateur: affichage OK");
 
     gfx::Renderer renderer;
     int language_code = 1;
@@ -351,17 +346,14 @@ int main()
         park_with(g_font_error);
     if (!load_font(renderer, "dejavu-serif.huifont", &serif, &fonts.serif))
         park_with(g_font_error);
-    sys::notify("Explorateur: rendu OpenGL OK");
     demo::Catalog catalog;
     // The explorer draws its own file icons; the showcase's 25 rendered cover
     // textures are unused here and are skipped on 4.xx-startup grounds.
     sys::log("[EXPLORER] cover art skipped for the explorer");
-    sys::notify("E2 catalogue OK");
 
     ps5::Pad pad;
     const bool pad_open = pad.open();
     sys::log("[EXPLORER] pad open=%d", pad_open ? 1 : 0);
-    sys::notify("E3 manette %s", pad_open ? "OK" : "KO");
     InputTracker tracker;
     std::array<ps5::Pad, 3> guests;
     std::array<InputTracker, 3> guest_inputs;
@@ -374,17 +366,14 @@ int main()
     const int tracks = music.init(mixer, std::string(kAssets) + "/audio/music",
                                   static_cast<std::uint64_t>(sys::monotonic_us()));
     sys::log("[HUI] music songs=%d", tracks);
-    sys::notify("E4 musique %d titres", tracks);
     ps5::AudioOut audio_out;
     const bool audio_started = audio_out.start(mixer);
     sys::log("[EXPLORER] audio start=%d", audio_started ? 1 : 0);
-    sys::notify("E5 audio %s", audio_started ? "OK" : "KO");
     audio::SoundBank sounds;
     const auto bank = sounds.load(std::string(kAssets) + "/audio/sfx");
     sys::log("[HUI] sounds files=%d rejected=%d", bank.files, bank.rejected);
     for (const std::string &error : bank.errors)
         sys::log("[HUI] sound rejected %s", error.c_str());
-    sys::notify("E6 sons %d", bank.files);
 
     std::int64_t upload_us = 0;
     gfx::ArtworkCache artwork(
@@ -399,14 +388,12 @@ int main()
         [](std::uint32_t handle) { glDeleteTextures(1, &handle); }, {.max_dimension = 1920});
     for (auto *face : {&semibold, &display_font, &mono, &pixel, &hand, &serif})
         face->add_fallback(&regular, fonts.regular.texture);
-    sys::notify("E7 artwork OK");
     app::Shell shell(fonts, catalog, kDataRoot, renderer.glass_texture(), &artwork,
                      "/app0/assets/artwork");
     const std::string version = release_version(read_content_version("/app0/sce_sys/param.json"));
     shell.set_version(version);
     sys::log("[HUI] version %s designs=%zu", version.empty() ? "unknown" : version.c_str(),
              shell.concept_count());
-    sys::notify("E8 interface OK");
 
     // A tour request turns this launch into an unattended validation run:
     // every design is shown with scripted input, pictures and a report are
@@ -445,7 +432,6 @@ int main()
         }
     };
     poll_request();
-    sys::notify("E9 boucle");
     double collect_wait = -1.0; // seconds a finished tour has waited to be collected
 
     std::int64_t previous = sys::monotonic_us();
@@ -615,7 +601,6 @@ int main()
             telemetry.first_present_ms = static_cast<float>(presented - launch_started) / 1000.0f;
             const bool hidden = sys::hide_splash_screen();
             sys::log("[HUI] ready splash_hidden=%d", hidden ? 1 : 0);
-            sys::notify("Explorateur PS5: pret");
             log_heap(frames);
         }
         else

@@ -16,7 +16,8 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 - **Navigation** : liste des emplacements (stockage interne `/data`, `/user/home`,
   clés USB `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application
   `/download0`, `/app0`), fil d'Ariane, tri par nom / taille / date / type,
-  aperçu de l'élément ciblé, jauge d'espace libre (`statvfs`).
+  aperçu de l'élément ciblé. La jauge d'espace disque est affichée sur PC mais
+  désactivée sur PS5 (`statvfs` fait planter le titre natif en FW 4.xx).
 - **Sélection multiple** avec Carré, barre de sélection (nombre + taille des
   fichiers), menu contextuel.
 - **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).
@@ -92,10 +93,13 @@ disponible, l'application démarre quand même en mode sandbox et n'affiche que
 par le bouton PS / fermeture de l'application (l'application utilise
 `sceSystemServiceLoadExec("exit")` comme le boilerplate).
 
-> État de validation : compile pour PS5 (eboot, libc, helper Lapy, FPKG vérifié)
-> et testé côté PC (snapshots de l'interface + tests unitaires et d'intégration
-> sur le système de fichiers). L'exécution réelle sur console 4.xx reste à
-> valider ; en cas de souci, consulter `/download0/hui/dev/app.log` (FTP :
+> État de validation : compile pour PS5 (eboot, libc, helper Lapy, FPKG vérifié),
+> testé côté PC (snapshots de l'interface + tests unitaires et d'intégration sur
+> le système de fichiers) et lancé avec succès sur PS5 FW 4.xx (interface
+> affichée, navigation OK ; les opérations de fichiers restent à confirmer sur
+> console). Les polices et le helper Lapy sont embarqués dans `eboot.bin` en
+> secours si `/app0` est illisible, et `statvfs` est évité sur PS5. En cas de
+> souci, consulter `/download0/hui/dev/app.log` (FTP :
 > `/mnt/sandbox/PPSA99012_000/download0/hui/dev/app.log`) et
 > `/download0/hui/dev/app.prev.log`.
 

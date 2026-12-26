@@ -51,7 +51,6 @@ Shell::Shell(const ui::Fonts &fonts, const demo::Catalog &catalog, std::string d
       context_{fonts_, catalog, telemetry_, settings_, false, artwork, artwork_root},
       glass_texture_(glass_texture)
 {
-    sys::notify("F1 shell");
     if (!data_root_.empty())
     {
         for (const auto &error : context_.packs.load(data_root_ + "/themes"))
@@ -59,10 +58,8 @@ Shell::Shell(const ui::Fonts &fonts, const demo::Catalog &catalog, std::string d
         context_.theme_import = artwork_root.starts_with("/app0/") ? "/app0/dev/theme.json"
                                                                    : data_root_ + "/import.json";
     }
-    sys::notify("F2 packs");
     for (ConceptFactory factory : concept_registry())
         concepts_.push_back(factory(context_));
-    sys::notify("F3 concept");
     if (!concepts_.empty())
     {
         if (static_cast<std::size_t>(settings_.concept_index) < concepts_.size())
@@ -73,7 +70,6 @@ Shell::Shell(const ui::Fonts &fonts, const demo::Catalog &catalog, std::string d
         previous_ = current_;
         concepts_[current_]->enter();
     }
-    sys::notify("F4 shell OK");
 }
 
 std::size_t Shell::design_index(std::string_view id) const

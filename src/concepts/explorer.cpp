@@ -6,7 +6,6 @@
 #include "ui/components/input_prompt.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/motion.hpp"
-#include "platform/ps5/system.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -407,21 +406,16 @@ class Explorer final : public app::Concept
   public:
     explicit Explorer(app::Context &context) : context_(context)
     {
-        sys::notify("F5 explorer ctor");
         configure_prompt();
-        sys::notify("F6 prompt OK");
         refresh_places();
-        sys::notify("F7 places=%d", static_cast<int>(places_.size()));
         for (std::size_t i = 0; i < places_.size(); ++i)
         {
-            sys::notify("F8 load %s", places_[i].path.c_str());
             if (load_dir(places_[i].path, "", false))
             {
                 place_ = static_cast<int>(i);
                 break;
             }
         }
-        sys::notify("F9 explorer OK");
         if (cwd_.empty() && !places_.empty())
         {
             cwd_ = places_[0].path;
@@ -679,7 +673,6 @@ class Explorer final : public app::Concept
         const std::string wanted_name = preferred;
         std::vector<fsx::Entry> list;
         std::string error;
-        sys::notify("F8a list %s", target_path.c_str());
         if (!fsx::list_dir(target_path, list, error))
         {
             show_toast(error, kDanger);
@@ -690,7 +683,6 @@ class Explorer final : public app::Concept
         cwd_ = target_path;
         entries_ = std::move(list);
         sort_entries("");
-        sys::notify("F8b sorted %d", static_cast<int>(entries_.size()));
         std::string wanted = wanted_name;
         if (wanted.empty())
         {
@@ -709,9 +701,7 @@ class Explorer final : public app::Concept
         reveal_focus();
         scroll_.position.snap(scroll_.position.target);
         stat_entry(cwd_, cwd_info_, error);
-        sys::notify("F8c stat OK");
         refresh_space();
-        sys::notify("F8d space OK");
         return true;
     }
 
@@ -758,31 +748,40 @@ class Explorer final : public app::Concept
     void update_list(const InputFrame &input, app::Feedback &feedback)
     {
         const bool empty = entries_.empty();
-        switch (input.nav)
+        // D-pad only: one row per fresh press, auto-repeat only when the
+        // input tracker flags a repeat. This ignores stick drift and guards
+        // against any repeated nav frame moving several rows at once.
+        if ((input.nav == Direction::up || input.nav == Direction::down) &&
+            !input.nav_from_stick)
         {
-        case Direction::up:
-        case Direction::down:
-            step_focus(input.nav == Direction::down ? 1 : -1, input.nav_repeat, audio::Cue::focus,
-                       feedback);
-            break;
-        case Direction::left:
-            remember_focus();
-            refresh_places();
+            const bool fresh = input.nav != nav_latched_ || input.nav_repeat;
+            if (fresh)
+                step_focus(input.nav == Direction::down ? 1 : -1, input.nav_repeat,
+                           audio::Cue::focus, feedback);
+            nav_latched_ = input.nav;
+        }
+        else
+        {
+            nav_latched_ = Direction::none;
+            if (input.nav == Direction::left && !input.nav_from_stick)
             {
-                const int here = current_place();
-                if (here >= 0)
-                    place_ = here;
-                place_ = std::clamp(place_, 0, std::max(0, static_cast<int>(places_.size()) - 1));
+                remember_focus();
+                refresh_places();
+                {
+                    const int here = current_place();
+                    if (here >= 0)
+                        place_ = here;
+                    place_ = std::clamp(place_, 0,
+                                        std::max(0, static_cast<int>(places_.size()) - 1));
+                }
+                zone_ = Zone::rail;
+                feedback.play(audio::Cue::focus, 1.0f, ui::pan_for_x(kRailX + kRailW * 0.5f));
             }
-            zone_ = Zone::rail;
-            feedback.play(audio::Cue::focus, 1.0f, ui::pan_for_x(kRailX + kRailW * 0.5f));
-            break;
-        case Direction::right:
-            if (!input.nav_repeat)
-                refuse(feedback, 1.0f, 0.0f);
-            break;
-        case Direction::none:
-            break;
+            else if (input.nav == Direction::right && !input.nav_from_stick)
+            {
+                if (!input.nav_repeat)
+                    refuse(feedback, 1.0f, 0.0f);
+            }
         }
 
         if (input.is_pressed(Action::confirm))
@@ -817,14 +816,6 @@ class Explorer final : public app::Concept
         else if (input.is_pressed(Action::north))
         {
             cycle_sort(feedback);
-        }
-        else if (input.is_pressed(Action::jump_prev))
-        {
-            step_focus(-(kRows - 1), false, audio::Cue::slide, feedback);
-        }
-        else if (input.is_pressed(Action::jump_next))
-        {
-            step_focus(kRows - 1, false, audio::Cue::slide, feedback);
         }
     }
 
@@ -2406,9 +2397,8 @@ class Explorer final : public app::Concept
                     {ui::Button::square, "Sélection"},
                     {ui::Button::triangle, kSortHints[static_cast<int>(sort_)]},
                     {ui::Button::options, "Menu"},
-                    {ui::Button::l2, "Page", ui::Button::r2},
                 };
-                ui::draw_hints(list, fonts, style, hints, 6, kRight, true);
+                ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
             }
             list.pop_opacity();
             break;
@@ -2472,6 +2462,7 @@ class Explorer final : public app::Concept
     float age_ = 0.0f;
     float clock_ = 0.0f;
     tween::Spring highlight_y_;
+    Direction nav_latched_ = Direction::none;
     ui::Scroller scroll_;
     tween::Spring gauge_fx_;
     tween::Spring arrow_x_;
