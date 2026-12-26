@@ -53,7 +53,7 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   élément vers son dossier d'origine, de sortir au-dessus de la racine d'un
   emplacement avec Cercle. La suppression demande toujours confirmation.
 - **Scrolling sinusoïdal** en bas à gauche, partant à côté du X de « Ouvrir » :
-  « dark-explorer by darkstorm » défile en vague, en dégradé bleu/violet.
+  « dark-explorer by darkstorm , hey idiot-squad where are you ? :) » défile en vague, en dégradé bleu/violet.
 - **Journal** : `/download0/hui/dev/app.log` (lisible par FTP pendant que
   l'application tourne), statut de l'élévation Lapy au démarrage.
 

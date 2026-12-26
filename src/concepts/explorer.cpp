@@ -2958,7 +2958,7 @@ class Explorer final : public app::Concept
     // just left of the leftmost controller hint (the X of "Ouvrir").
     void draw_ticker(gfx::DrawList &list, float right_edge) const
     {
-        constexpr std::string_view kText = "dark-explorer by darkstorm";
+        constexpr std::string_view kText = "dark-explorer by darkstorm , hey idiot-squad where are you ? :)";
         const ui::FontRef &font = context_.fonts.mono;
         constexpr float kSize = 23.0f;
         constexpr float kTracking = 0.9f;
