@@ -11,12 +11,14 @@
 #include <functional>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
-#ifdef __PROSPERO__
-#include <sys/mount.h>
-#endif
 #include <sys/types.h>
 #include <utime.h>
 #include <unistd.h>
+
+#ifdef __PROSPERO__
+extern "C" int sceShellCoreUtilGetFreeSizeOfUserPartition(std::uint64_t *free_size,
+                                                          std::uint64_t *total_size);
+#endif
 
 namespace hui::fsx
 {
@@ -601,19 +603,20 @@ SpaceInfo space_info(const std::string &path)
 {
     SpaceInfo info;
 #ifdef __PROSPERO__
-    // libSceLibcInternal's statvfs wrapper crashes on firmware 4.xx; the
-    // direct BSD statfs syscall from libkernel_sys is the stable path.
-    struct statfs st
-    {
-    };
-    if (statfs(path.c_str(), &st) != 0)
+    // Raw statvfs/statfs crash the native app on firmware 4.xx. The user
+    // partition free/total sizes from SystemService are safe and cover the
+    // internal drive; removable volumes stay unavailable for now.
+    if (path.empty() || path.rfind("/mnt/", 0) == 0)
         return info;
-    const std::uint64_t block = st.f_bsize > 0 ? static_cast<std::uint64_t>(st.f_bsize) : 4096;
-    const std::uint64_t total = static_cast<std::uint64_t>(st.f_blocks) * block;
-    const std::int64_t available = st.f_bavail > 0 ? st.f_bavail : st.f_bfree;
-    info.total = total;
-    info.free = (available > 0 ? static_cast<std::uint64_t>(available) : 0) * block;
-    info.ok = total > 0;
+    std::uint64_t free_bytes = 0;
+    std::uint64_t total_bytes = 0;
+    if (sceShellCoreUtilGetFreeSizeOfUserPartition(&free_bytes, &total_bytes) == 0 &&
+        total_bytes > 0)
+    {
+        info.free = free_bytes;
+        info.total = total_bytes;
+        info.ok = true;
+    }
 #else
     struct statvfs st
     {

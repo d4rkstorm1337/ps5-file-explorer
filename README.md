@@ -17,9 +17,10 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   PS5** pour `/system`, `/user`, `/mnt`…, `/user` et `/user/home`, clés USB
   `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application `/download0`,
   `/app0`), fil d'Ariane, tri par nom / taille / date / type,
-  aperçu de l'élément ciblé, jauge d'espace libre. Sur PS5, l'espace disque
-  est lu avec `statfs` (le wrapper `statvfs` de la libc fait planter le titre
-  en FW 4.xx).
+  aperçu de l'élément ciblé, jauge d'espace libre. Sur PS5, l'espace du
+  stockage interne vient de `sceShellCoreUtilGetFreeSizeOfUserPartition`
+  (`statvfs`/`statfs` bruts font planter le titre en FW 4.xx) ; les volumes
+  USB/externes affichent « Espace inconnu » pour l'instant.
 - **Sélection multiple** avec Carré, barre de sélection (nombre + taille des
   fichiers), menu contextuel.
 - **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).
@@ -102,7 +103,7 @@ par le bouton PS / fermeture de l'application (l'application utilise
 > le système de fichiers) et lancé avec succès sur PS5 FW 4.xx (interface
 > affichée, navigation OK ; les opérations de fichiers restent à confirmer sur
 > console). Les polices et le helper Lapy sont embarqués dans `eboot.bin` en
-> secours si `/app0` est illisible, et l'espace disque passe par `statfs` sur PS5. En cas de
+> secours si `/app0` est illisible. En cas de
 > souci, consulter `/download0/hui/dev/app.log` (FTP :
 > `/mnt/sandbox/PPSA99012_000/download0/hui/dev/app.log`) et
 > `/download0/hui/dev/app.prev.log`.
