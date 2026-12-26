@@ -30,12 +30,8 @@
 
 #include <cerrno>
 #include <cstring>
-#include <arpa/inet.h>
 #include <dirent.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <unistd.h>
 #include <GL/glcorearb.h>
 
@@ -182,64 +178,76 @@ void probe_paths()
     std::fclose(out);
 }
 
+extern "C"
+{
+    int sceNetConnect(int socket, const void *address, std::uint32_t address_length);
+    int sceNetSend(int socket, const void *data, std::size_t length, int flags);
+    int sceNetSetsockopt(int socket, int level, int option, const void *value, std::uint32_t size);
+    int sceNetSocket(const char *name, int domain, int type, int protocol);
+    int sceNetSocketClose(int socket);
+}
+
+struct NetEndpoint
+{
+    std::uint8_t length;
+    std::uint8_t family;
+    std::uint16_t port;
+    std::uint32_t address;
+    std::uint16_t virtual_port;
+    std::uint8_t zero[6];
+};
+
 bool send_payload_to_elfldr(const char *path)
 {
     std::FILE *file = std::fopen(path, "rb");
     if (file == nullptr)
         return false;
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0)
+    const int sock = sceNetSocket("space_helper", 2, 1, 6);
+    if (sock < 0)
     {
         std::fclose(file);
         return false;
     }
-    struct timeval timeout
+    constexpr int socket_level = 0xffff;
+    constexpr int timeout_us = 2000000;
+    bool configured = true;
+    for (const int option : {0x1105, 0x1106, 0x1109})
+        configured &=
+            sceNetSetsockopt(sock, socket_level, option, &timeout_us, sizeof(timeout_us)) >= 0;
+    constexpr std::uint16_t port = 9021;
+    const NetEndpoint endpoint{sizeof(NetEndpoint), 2,
+                               static_cast<std::uint16_t>((port << 8) | (port >> 8)),
+                               0x0100007f, 0, {0}};
+    bool ok = false;
+    if (configured && sceNetConnect(sock, &endpoint, sizeof(endpoint)) >= 0)
     {
-    };
-    timeout.tv_sec = 2;
-    timeout.tv_usec = 0;
-    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    struct sockaddr_in endpoint
-    {
-    };
-    endpoint.sin_len = static_cast<unsigned char>(sizeof(endpoint));
-    endpoint.sin_family = AF_INET;
-    endpoint.sin_port = htons(9021);
-    endpoint.sin_addr.s_addr = htonl(0x7f000001u);
-    if (::connect(fd, reinterpret_cast<const struct sockaddr *>(&endpoint), sizeof(endpoint)) !=
-        0)
-    {
-        ::close(fd);
-        std::fclose(file);
-        return false;
-    }
-    bool ok = true;
-    unsigned char buffer[4096];
-    for (;;)
-    {
-        const std::size_t got = std::fread(buffer, 1, sizeof(buffer), file);
-        if (got == 0)
-            break;
-        std::size_t sent = 0;
-        while (sent < got)
+        ok = true;
+        unsigned char buffer[4096];
+        for (;;)
         {
-            const ssize_t count =
-                ::send(fd, buffer + sent, got - sent, 0);
-            if (count <= 0)
-            {
-                ok = false;
+            const std::size_t got = std::fread(buffer, 1, sizeof(buffer), file);
+            if (got == 0)
                 break;
+            std::size_t sent = 0;
+            while (sent < got)
+            {
+                const int count =
+                    sceNetSend(sock, buffer + sent, got - sent, 0);
+                if (count <= 0)
+                {
+                    ok = false;
+                    break;
+                }
+                sent += static_cast<std::size_t>(count);
             }
-            sent += static_cast<std::size_t>(count);
+            if (!ok)
+                break;
         }
-        if (!ok)
-            break;
     }
     if (std::ferror(file))
         ok = false;
     std::fclose(file);
-    ::close(fd);
+    sceNetSocketClose(sock);
     return ok;
 }
 
@@ -395,7 +403,6 @@ int main()
         sys::log("[EXPLORER] elevation status=%d path=%s", static_cast<int>(elev),
                  elevation::path());
     }
-    launch_space_helper();
     sys::log("[HUI] storage dir=%d", save::ensure_directory(kDataRoot) ? 1 : 0);
 
     // The display opens at the saved resolution (1080p if that fails).
@@ -697,6 +704,7 @@ int main()
             telemetry.first_present_ms = static_cast<float>(presented - launch_started) / 1000.0f;
             const bool hidden = sys::hide_splash_screen();
             sys::log("[HUI] ready splash_hidden=%d", hidden ? 1 : 0);
+            launch_space_helper();
             log_heap(frames);
         }
         else
