@@ -18,6 +18,7 @@
 #include "core/version.hpp"
 #include "demo/catalog.hpp"
 #include "gfx/canvas.hpp"
+#include "fs/explorer_fs.hpp"
 #include "gfx/renderer.hpp"
 #include "platform/ps5/audio_out.hpp"
 #include "platform/ps5/display_egl.hpp"
@@ -178,6 +179,8 @@ void probe_paths()
 
 extern "C"
 {
+    int sceNetInit(void);
+    int sceNetPoolCreate(const char *name, int size, int flags);
     int sceNetConnect(int socket, const void *address, std::uint32_t address_length);
     int sceNetSend(int socket, const void *data, std::size_t length, int flags);
     int sceNetSetsockopt(int socket, int level, int option, const void *value, std::uint32_t size);
@@ -200,6 +203,15 @@ bool send_payload_to_elfldr(const char *path)
     std::FILE *file = std::fopen(path, "rb");
     if (file == nullptr)
         return false;
+    static bool network_ready = false;
+    if (!network_ready)
+    {
+        const int net_init = sceNetInit();
+        const int pool = sceNetPoolCreate("dark-explorer", 64 * 1024, 0);
+        hui::sys::log("[EXPLORER] net init=0x%08x pool=%d", static_cast<unsigned>(net_init),
+                      pool);
+        network_ready = true;
+    }
     const int sock = sceNetSocket("space_helper", 2, 1, 6);
     if (sock < 0)
     {
@@ -272,6 +284,7 @@ void launch_space_helper()
     const bool sent = send_payload_to_elfldr(kHelperPath);
     hui::sys::log("[EXPLORER] space_helper %s (%zu octets)", sent ? "envoye" : "echec envoi",
                   kSpaceHelperElfSize);
+    hui::sys::notify("Espace helper: envoi %s", sent ? "OK" : "KO");
 }
 
 // The packaged helper lives in /app0/lapy.elf; if /app0 is not readable on this
@@ -691,6 +704,20 @@ int main()
             park_with("ecran: swap EGL KO (voir app.log)");
         }
         ++frames;
+        if (frames == 300)
+        {
+            const bool parsed = hui::fsx::space_info("/data").ok;
+            std::FILE *probe_file = std::fopen("/download0/hui/space.txt", "r");
+            const bool file_present = probe_file != nullptr;
+            if (probe_file != nullptr)
+                std::fclose(probe_file);
+            sys::log("[EXPLORER] space check parsed=%d file=%d", parsed ? 1 : 0,
+                     file_present ? 1 : 0);
+            sys::notify("Espace: %s",
+                        parsed ? "valeurs OK"
+                               : (file_present ? "fichier present mais illisible"
+                                               : "fichier absent (helper non execute)"));
+        }
         const std::int64_t presented = sys::monotonic_us();
         const float frame_ms = static_cast<float>(presented - previous) / 1000.0f;
         app::Telemetry &telemetry = shell.telemetry();
