@@ -6,6 +6,7 @@
 #include "ui/components/input_prompt.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/motion.hpp"
+#include "platform/ps5/system.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -406,16 +407,21 @@ class Explorer final : public app::Concept
   public:
     explicit Explorer(app::Context &context) : context_(context)
     {
+        sys::notify("F5 explorer ctor");
         configure_prompt();
+        sys::notify("F6 prompt OK");
         refresh_places();
+        sys::notify("F7 places=%d", static_cast<int>(places_.size()));
         for (std::size_t i = 0; i < places_.size(); ++i)
         {
+            sys::notify("F8 load %s", places_[i].path.c_str());
             if (load_dir(places_[i].path, "", false))
             {
                 place_ = static_cast<int>(i);
                 break;
             }
         }
+        sys::notify("F9 explorer OK");
         if (cwd_.empty() && !places_.empty())
         {
             cwd_ = places_[0].path;
@@ -673,6 +679,7 @@ class Explorer final : public app::Concept
         const std::string wanted_name = preferred;
         std::vector<fsx::Entry> list;
         std::string error;
+        sys::notify("F8a list %s", target_path.c_str());
         if (!fsx::list_dir(target_path, list, error))
         {
             show_toast(error, kDanger);
@@ -683,6 +690,7 @@ class Explorer final : public app::Concept
         cwd_ = target_path;
         entries_ = std::move(list);
         sort_entries("");
+        sys::notify("F8b sorted %d", static_cast<int>(entries_.size()));
         std::string wanted = wanted_name;
         if (wanted.empty())
         {
@@ -701,7 +709,9 @@ class Explorer final : public app::Concept
         reveal_focus();
         scroll_.position.snap(scroll_.position.target);
         stat_entry(cwd_, cwd_info_, error);
+        sys::notify("F8c stat OK");
         refresh_space();
+        sys::notify("F8d space OK");
         return true;
     }
 

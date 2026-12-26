@@ -10,6 +10,7 @@
 // rebuilt with this kit's shapes; no framework code or asset is used.
 
 #include "ui/theme.hpp"
+#include "platform/ps5/system.hpp"
 
 #include "core/settings.hpp"
 
@@ -1049,6 +1050,7 @@ std::span<const Theme> themes()
 {
     static const auto kThemes = []
     {
+        hui::sys::notify("F0 themes init...");
         std::array result = {
             // Design languages.
             acrylic(),
@@ -1103,6 +1105,7 @@ std::span<const Theme> themes()
             theme.on_primary = readable_ink(theme.on_primary, primary);
             theme.text_muted = readable_ink(theme.text_muted, base);
         }
+        hui::sys::notify("F0 themes OK");
         return result;
     }();
     return kThemes;
