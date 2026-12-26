@@ -5,6 +5,7 @@
 #include "gfx/renderer.hpp"
 
 #include "gfx/gl_program.hpp"
+#include "platform/ps5/system.hpp"
 
 #include <algorithm>
 
@@ -55,14 +56,39 @@ Renderer::~Renderer()
 
 bool Renderer::init()
 {
-    if (!batch_.init() || !backdrop_.init())
+    if (!batch_.init())
+    {
+        sys::log("[EXPLORER] renderer: batch.init failed");
+        sys::notify("Explorateur GL: shader batch/mesh KO");
         return false;
+    }
+    if (!backdrop_.init())
+    {
+        sys::log("[EXPLORER] renderer: backdrop.init failed");
+        sys::notify("Explorateur GL: shader backdrop KO");
+        return false;
+    }
     blur_program_ = build_program("blur", kBlurVertex, kBlurFragment);
     if (blur_program_ == 0)
+    {
+        sys::log("[EXPLORER] renderer: blur program failed");
+        sys::notify("Explorateur GL: shader blur KO");
         return false;
+    }
     glGenVertexArrays(1, &blur_vao_);
-    return glass_a_.create(kGlassWidth, kGlassHeight, 1) &&
-           glass_b_.create(kGlassWidth, kGlassHeight, 1);
+    if (!glass_a_.create(kGlassWidth, kGlassHeight, 1))
+    {
+        sys::log("[EXPLORER] renderer: glass_a create failed");
+        sys::notify("Explorateur GL: framebuffer glass A KO");
+        return false;
+    }
+    if (!glass_b_.create(kGlassWidth, kGlassHeight, 1))
+    {
+        sys::log("[EXPLORER] renderer: glass_b create failed");
+        sys::notify("Explorateur GL: framebuffer glass B KO");
+        return false;
+    }
+    return true;
 }
 
 void Renderer::release()

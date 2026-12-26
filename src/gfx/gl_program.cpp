@@ -4,6 +4,7 @@
 
 #include "gfx/gl_program.hpp"
 
+#include <cstddef>
 #include <cstdint>
 
 #include "platform/ps5/system.hpp"
@@ -15,6 +16,23 @@ namespace
 {
 
 const char *g_glsl_prefix = "#version 460 core\n";
+
+void notify_failure(const char *label, const char *stage, const char *info)
+{
+    char clean[220];
+    std::size_t used = 0;
+    for (std::size_t i = 0; info != nullptr && info[i] != '\0' && used + 1 < sizeof(clean); ++i)
+    {
+        char c = info[i];
+        if (c == '\n' || c == '\r' || c == '\t')
+            c = ' ';
+        if (c == '%')
+            c = ' ';
+        clean[used++] = c;
+    }
+    clean[used] = '\0';
+    sys::notify("GL %s %s: %s", label, stage, used > 0 ? clean : "(sans detail)");
+}
 
 } // namespace
 
@@ -40,6 +58,7 @@ GLuint compile(const char *label, GLenum stage, const char *source)
     glGetShaderInfoLog(shader, sizeof(info), nullptr, info);
     sys::log("[HUI] shader %s (%s) failed: %s", label,
              stage == GL_VERTEX_SHADER ? "vertex" : "fragment", info);
+    notify_failure(label, "compile KO", info);
     glDeleteShader(shader);
     return 0;
 }
@@ -73,6 +92,7 @@ GLuint build_program(const char *label, const char *vertex_source, const char *f
     char info[512] = {};
     glGetProgramInfoLog(program, sizeof(info), nullptr, info);
     sys::log("[HUI] program %s link failed: %s", label, info);
+    notify_failure(label, "link KO", info);
     glDeleteProgram(program);
     return 0;
 }

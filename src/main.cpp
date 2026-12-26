@@ -114,9 +114,14 @@ bool load_font(hui::gfx::Renderer &renderer, const char *name, hui::gfx::Font *f
 {
     std::string data;
     const std::string path = std::string(kAssets) + "/fonts/" + name;
-    if (!hui::save::read_file(path, &data) || !font->load(data))
+    if (!hui::save::read_file(path, &data))
     {
-        hui::sys::log("[HUI] font %s failed: %s", name, font->error().c_str());
+        hui::sys::log("[HUI] font %s read failed (%s)", name, path.c_str());
+        return false;
+    }
+    if (!font->load(data))
+    {
+        hui::sys::log("[HUI] font %s parse failed: %s", name, font->error().c_str());
         return false;
     }
     if (std::string_view(name) == "inter-regular.huifont")
@@ -211,18 +216,25 @@ int main()
     gfx::Font hand;
     gfx::Font serif;
     ui::Fonts fonts;
-    if (!renderer.init() ||
-        !load_font(renderer, "inter-regular.huifont", &regular, &fonts.regular) ||
-        !load_font(renderer, "inter-semibold.huifont", &semibold, &fonts.semibold) ||
-        !load_font(renderer, "montserrat-medium.huifont", &display_font, &fonts.display) ||
-        !load_font(renderer, "dejavu-sans-mono.huifont", &mono, &fonts.mono) ||
-        !load_font(renderer, "press-start-2p.huifont", &pixel, &fonts.pixel) ||
-        !load_font(renderer, "patrick-hand.huifont", &hand, &fonts.hand) ||
-        !load_font(renderer, "dejavu-serif.huifont", &serif, &fonts.serif))
+    if (!renderer.init())
     {
         sys::log("[HUI] fatal: renderer init failed");
         park_with("ecran: init rendu OpenGL KO (voir app.log)");
     }
+    if (!load_font(renderer, "inter-regular.huifont", &regular, &fonts.regular))
+        park_with("police inter-regular KO (voir app.log)");
+    if (!load_font(renderer, "inter-semibold.huifont", &semibold, &fonts.semibold))
+        park_with("police inter-semibold KO (voir app.log)");
+    if (!load_font(renderer, "montserrat-medium.huifont", &display_font, &fonts.display))
+        park_with("police montserrat KO (voir app.log)");
+    if (!load_font(renderer, "dejavu-sans-mono.huifont", &mono, &fonts.mono))
+        park_with("police mono KO (voir app.log)");
+    if (!load_font(renderer, "press-start-2p.huifont", &pixel, &fonts.pixel))
+        park_with("police pixel KO (voir app.log)");
+    if (!load_font(renderer, "patrick-hand.huifont", &hand, &fonts.hand))
+        park_with("police hand KO (voir app.log)");
+    if (!load_font(renderer, "dejavu-serif.huifont", &serif, &fonts.serif))
+        park_with("police serif KO (voir app.log)");
     sys::notify("Explorateur: rendu OpenGL OK");
     demo::Catalog catalog;
     const std::int64_t art_start = sys::monotonic_us();

@@ -29,6 +29,15 @@ void log(const char *format, ...)
     std::fputc('\n', stderr);
 }
 
+void notify(const char *format, ...)
+{
+    std::fputs("[notify] ", stderr);
+    va_list arguments;
+    va_start(arguments, format);
+    std::vfprintf(stderr, format, arguments);
+    va_end(arguments);
+    std::fputc('\n', stderr);
+}
 bool hide_splash_screen()
 {
     return true;
