@@ -40,6 +40,8 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 - **Garde-fous** : impossible de copier un dossier dans lui-même, de déplacer un
   élément vers son dossier d'origine, de sortir au-dessus de la racine d'un
   emplacement avec Cercle. La suppression demande toujours confirmation.
+- **Scrolling sinusoïdal** en bas à gauche, partant à côté du X de « Ouvrir » :
+  « dark-explorer by darkstorm » défile en vague, en dégradé bleu/violet.
 - **Journal** : `/download0/hui/dev/app.log` (lisible par FTP pendant que
   l'application tourne), statut de l'élévation Lapy au démarrage.
 

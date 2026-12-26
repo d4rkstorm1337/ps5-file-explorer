@@ -2412,6 +2412,55 @@ class Explorer final : public app::Concept
         list.pop_opacity();
     }
 
+    // Sine-wave credit scroller in the free bottom-left space, entering from
+    // just left of the leftmost controller hint (the X of "Ouvrir").
+    void draw_ticker(gfx::DrawList &list, float right_edge) const
+    {
+        constexpr std::string_view kText = "dark-explorer by darkstorm";
+        const ui::FontRef &font = context_.fonts.mono;
+        constexpr float kSize = 23.0f;
+        constexpr float kTracking = 0.9f;
+        const float left_edge = kMargin;
+        const float room = right_edge - left_edge;
+        if (room < 140.0f)
+            return;
+        float text_width = 0.0f;
+        for (char c : kText)
+        {
+            const char one[2] = {c, '\0'};
+            text_width += font.measure(one, kSize) + kTracking;
+        }
+        const float cycle = text_width + 150.0f;
+        const float travel = std::fmod(clock_ * 78.0f, cycle);
+        const Color purple = Color::rgb(0xb76cff);
+        list.push_clip({left_edge, 958.0f, room, 96.0f});
+        list.push_opacity(in(8));
+        for (int copy = -1; copy <= 1; ++copy)
+        {
+            float x = right_edge - travel + static_cast<float>(copy) * cycle;
+            if (x > right_edge || x + text_width < left_edge)
+                continue;
+            for (char c : kText)
+            {
+                const char one[2] = {c, '\0'};
+                const float advance = font.measure(one, kSize) + kTracking;
+                if (x + advance >= left_edge && x <= right_edge)
+                {
+                    const float phase = x * 0.022f + clock_ * 3.1f;
+                    const float wave = std::sin(phase);
+                    const float baseline = 1016.0f + wave * 8.0f;
+                    const float tint = 0.5f + 0.5f * std::sin(x * 0.014f - clock_ * 2.2f);
+                    ui::text(list, font, std::string_view(one, 1), x, baseline, kSize,
+                             gfx::mix(kAccent, purple, tint).with_alpha(0.9f),
+                             gfx::Align::left, kTracking);
+                }
+                x += advance;
+            }
+        }
+        list.pop_opacity();
+        list.pop_clip();
+    }
+
     void draw_hints(gfx::DrawList &list) const
     {
         const ui::Fonts &fonts = context_.fonts;
@@ -2426,6 +2475,7 @@ class Explorer final : public app::Concept
                 const ui::Hint hints[] = {{ui::Button::confirm, "Ouvrir"},
                                           {ui::Button::back, "Retour"}};
                 ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
+                draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 2) - 26.0f);
             }
             else if (entries_.empty())
             {
@@ -2433,6 +2483,7 @@ class Explorer final : public app::Concept
                                           {ui::Button::back, "Parent"},
                                           {ui::Button::dpad, "Lieux"}};
                 ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+                draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
             }
             else
             {
@@ -2445,6 +2496,7 @@ class Explorer final : public app::Concept
                     {ui::Button::options, "Menu"},
                 };
                 ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
+                draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 5) - 26.0f);
             }
             list.pop_opacity();
             break;
