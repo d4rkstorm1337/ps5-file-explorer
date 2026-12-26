@@ -13,9 +13,10 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 
 ## Fonctionnalités
 
-- **Navigation** : liste des emplacements (stockage interne `/data`, `/user/home`,
-  clés USB `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application
-  `/download0`, `/app0`), fil d'Ariane, tri par nom / taille / date / type,
+- **Navigation** : liste des emplacements (stockage interne `/data`, **`/` Racine
+  PS5** pour `/system`, `/user`, `/mnt`…, `/user` et `/user/home`, clés USB
+  `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application `/download0`,
+  `/app0`), fil d'Ariane, tri par nom / taille / date / type,
   aperçu de l'élément ciblé. La jauge d'espace disque est affichée sur PC mais
   désactivée sur PS5 (`statvfs` fait planter le titre natif en FW 4.xx).
 - **Sélection multiple** avec Carré, barre de sélection (nombre + taille des

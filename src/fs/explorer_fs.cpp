@@ -538,7 +538,9 @@ std::vector<Place> discover_places()
     std::vector<Place> places;
 #ifdef __PROSPERO__
     add_place(places, "/data", "Stockage interne", false, true);
-    add_place(places, "/user/home", "Utilisateur", false, false);
+    add_place(places, "/", "Racine PS5", false, true);
+    add_place(places, "/user", "Utilisateur", false, false);
+    add_place(places, "/user/home", "Sauvegardes utilisateur", false, false);
     for (int i = 0; i < 8; ++i)
     {
         char path[32];

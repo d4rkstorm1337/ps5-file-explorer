@@ -464,7 +464,7 @@ class Explorer final : public app::Concept
             if (zone_ == Zone::rail)
                 update_rail(input, feedback);
             else
-                update_list(input, feedback);
+                update_list(input, dt, feedback);
             break;
         case Layer::menu:
             update_menu(input, feedback);
@@ -697,7 +697,7 @@ class Explorer final : public app::Concept
             if (found >= 0)
                 focus_ = found;
         }
-        highlight_y_.snap(static_cast<float>(focus_) * kRowH);
+        highlight_y_.snap(static_cast<float>(focus_));
         reveal_focus();
         scroll_.position.snap(scroll_.position.target);
         stat_entry(cwd_, cwd_info_, error);
@@ -725,7 +725,7 @@ class Explorer final : public app::Concept
             if (found >= 0)
                 focus_ = found;
         }
-        highlight_y_.snap(static_cast<float>(focus_) * kRowH);
+        highlight_y_.snap(static_cast<float>(focus_));
         reveal_focus();
         scroll_.position.snap(scroll_.position.target);
         stat_entry(cwd_, cwd_info_, error);
@@ -745,12 +745,57 @@ class Explorer final : public app::Concept
     }
 
     // ---- input: list ------------------------------------------------------
-    void update_list(const InputFrame &input, app::Feedback &feedback)
+    void update_list(const InputFrame &input, float dt, app::Feedback &feedback)
     {
         const bool empty = entries_.empty();
-        // D-pad only: one row per fresh press, auto-repeat only when the
-        // input tracker flags a repeat. This ignores stick drift and guards
-        // against any repeated nav frame moving several rows at once.
+#ifdef __PROSPERO__
+        // On the console, drive the list from the D-pad action edges and our
+        // own hold timer. This does not depend on the tracker's nav/repeat
+        // flags and ignores the analog stick entirely.
+        const bool press_up = input.is_pressed(Action::up);
+        const bool press_down = input.is_pressed(Action::down);
+        const bool held_up = input.is_held(Action::up);
+        const bool held_down = input.is_held(Action::down);
+        if (press_up || press_down)
+        {
+            step_focus(press_down ? 1 : -1, false, audio::Cue::focus, feedback);
+            nav_repeat_left_ = 0.45f;
+        }
+        else if (held_up || held_down)
+        {
+            nav_repeat_left_ -= dt;
+            if (nav_repeat_left_ <= 0.0f)
+            {
+                step_focus(held_down ? 1 : -1, true, audio::Cue::focus, feedback);
+                nav_repeat_left_ = 0.12f;
+            }
+        }
+        else
+        {
+            nav_repeat_left_ = 0.0f;
+        }
+        if (input.is_pressed(Action::left))
+        {
+            remember_focus();
+            refresh_places();
+            {
+                const int here = current_place();
+                if (here >= 0)
+                    place_ = here;
+                place_ = std::clamp(place_, 0,
+                                    std::max(0, static_cast<int>(places_.size()) - 1));
+            }
+            zone_ = Zone::rail;
+            feedback.play(audio::Cue::focus, 1.0f, ui::pan_for_x(kRailX + kRailW * 0.5f));
+        }
+        else if (input.is_pressed(Action::right))
+        {
+            refuse(feedback, 1.0f, 0.0f);
+        }
+#else
+        (void)dt;
+        (void)nav_repeat_left_;
+        // Host tour and tests still provide Direction nav directly.
         if ((input.nav == Direction::up || input.nav == Direction::down) &&
             !input.nav_from_stick)
         {
@@ -783,6 +828,7 @@ class Explorer final : public app::Concept
                     refuse(feedback, 1.0f, 0.0f);
             }
         }
+#endif
 
         if (input.is_pressed(Action::confirm))
         {
@@ -893,7 +939,7 @@ class Explorer final : public app::Concept
                                      : entries_[static_cast<std::size_t>(
                                            std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1))].name;
         sort_entries(keep);
-        highlight_y_.snap(static_cast<float>(focus_) * kRowH);
+        highlight_y_.snap(static_cast<float>(focus_));
         reveal_focus();
         scroll_.position.snap(scroll_.position.target);
         feedback.play(audio::Cue::tab, 1.0f + 0.05f * static_cast<float>(sort_),
@@ -1554,7 +1600,7 @@ class Explorer final : public app::Concept
     void advance(float dt)
     {
         const bool calm = context_.settings.reduced_motion;
-        highlight_y_.target = static_cast<float>(focus_) * kRowH;
+        highlight_y_.target = static_cast<float>(focus_);
         highlight_y_.update(dt, calm ? 40.0f : 18.0f);
         reveal_focus();
         scroll_.update(dt, calm ? 40.0f : 15.0f);
@@ -2463,6 +2509,7 @@ class Explorer final : public app::Concept
     float clock_ = 0.0f;
     tween::Spring highlight_y_;
     Direction nav_latched_ = Direction::none;
+    float nav_repeat_left_ = 0.0f;
     ui::Scroller scroll_;
     tween::Spring gauge_fx_;
     tween::Spring arrow_x_;
