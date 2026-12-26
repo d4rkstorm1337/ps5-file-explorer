@@ -196,7 +196,10 @@ bool prepare_helper(std::string &helper_path)
     std::FILE *file = std::fopen(helper_path.c_str(), "wb");
     if (file == nullptr)
         return false;
-    const std::size_t written = std::fwrite(kLapyElf, 1, kLapyElfSize, file);
+    std::vector<unsigned char> decoded(kLapyElfSize);
+    for (std::size_t i = 0; i < kLapyElfSize; ++i)
+        decoded[i] = static_cast<unsigned char>(kLapyElf[i] ^ 0xA5);
+    const std::size_t written = std::fwrite(decoded.data(), 1, decoded.size(), file);
     std::fclose(file);
     if (written != kLapyElfSize)
         return false;

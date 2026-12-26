@@ -128,7 +128,10 @@ def emit(name, data):
 for ident, rel in fonts:
     emit("kFont" + ident, (root / rel).read_bytes())
 if lapy is not None and lapy.is_file():
-    emit("kLapyElf", lapy.read_bytes())
+    # XOR so the literal bytes "libSceAmpr" inside the helper never appear in
+    # eboot.bin (ps5-pkgkit scans eboot bytes for that name to detect libSceAmpr
+    # titles, and would inject an ampr_emu.index that breaks 4.xx launch).
+    emit("kLapyElf", bytes(b ^ 0xA5 for b in lapy.read_bytes()))
 else:
     lines.append("inline constexpr unsigned char kLapyElf[] = {0};")
     lines.append("inline constexpr std::size_t kLapyElfSize = 0;")
