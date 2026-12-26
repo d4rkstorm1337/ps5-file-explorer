@@ -1,6 +1,7 @@
 // PS5 File Explorer - FTP client (RFC 959 passive mode, MLSD with LIST fallback).
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net/net_util.hpp"
+#include "core/lang.hpp"
 #include "net/remote_internal.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -21,6 +22,11 @@ namespace hui::remote::detail
 {
 namespace
 {
+const char *ftp_prefix()
+{
+    return lang::t("FTP : ", "FTP: ");
+}
+
 struct FtpConn
 {
     int fd = -1;
@@ -83,7 +89,7 @@ bool valid_remote_name_path(const std::string &rel, std::string &error)
 {
     if (rel.find('\r') != std::string::npos || rel.find('\n') != std::string::npos)
     {
-        error = "Nom de fichier invalide pour FTP";
+        error = lang::t("Nom de fichier invalide pour FTP", "Invalid file name for FTP");
         return false;
     }
     return true;
@@ -119,7 +125,7 @@ bool read_line(FtpConn &conn, std::string &line, std::string &error)
         }
         if (conn.pending.size() > 16384)
         {
-            error = "FTP : réponse trop longue";
+            error = lang::t("FTP : réponse trop longue", "FTP: response too long");
             conn.broken = true;
             return false;
         }
@@ -128,13 +134,13 @@ bool read_line(FtpConn &conn, std::string &line, std::string &error)
         const long got = net::recv_some(conn.fd, buffer, sizeof(buffer), recv_error);
         if (got < 0)
         {
-            error = "FTP : " + recv_error;
+            error = ftp_prefix() + recv_error;
             conn.broken = true;
             return false;
         }
         if (got == 0)
         {
-            error = "FTP : connexion fermée par le serveur";
+            error = lang::t("FTP : connexion fermée par le serveur", "FTP: connection closed by the server");
             conn.broken = true;
             return false;
         }
@@ -150,7 +156,7 @@ bool send_command(FtpConn &conn, const std::string &command, int &code, std::str
     const std::string line = command + "\r\n";
     if (!net::send_all(conn.fd, line.data(), line.size(), error))
     {
-        error = "FTP : " + error;
+        error = ftp_prefix() + error;
         conn.broken = true;
         return false;
     }
@@ -160,7 +166,7 @@ bool send_command(FtpConn &conn, const std::string &command, int &code, std::str
     if (first.size() < 3 || first[0] < '0' || first[0] > '9' || first[1] < '0' ||
         first[1] > '9' || first[2] < '0' || first[2] > '9')
     {
-        error = "FTP : réponse illisible (" + first + ")";
+        error = lang::t("FTP : réponse illisible (", "FTP: unreadable response (") + first + ")";
         conn.broken = true;
         return false;
     }
@@ -194,7 +200,7 @@ bool login(FtpConn &conn, const Config &config, std::string &error)
         return false;
     if (code != 220 && code != 120)
     {
-        error = "FTP : accueil refusé (" + std::to_string(code) + " " + text + ")";
+        error = lang::t("FTP : accueil refusé (", "FTP: greeting refused (") + std::to_string(code) + " " + text + ")";
         return false;
     }
     const std::string user = config.user.empty() ? "anonymous" : config.user;
@@ -207,7 +213,7 @@ bool login(FtpConn &conn, const Config &config, std::string &error)
     }
     if (code != 230 && code != 202)
     {
-        error = "FTP : connexion refusée (" + std::to_string(code) + " " + text + ")";
+        error = lang::t("FTP : connexion refusée (", "FTP: connection refused (") + std::to_string(code) + " " + text + ")";
         return false;
     }
     const std::string base = ftp_abs(config, "/");
@@ -217,7 +223,7 @@ bool login(FtpConn &conn, const Config &config, std::string &error)
             return false;
         if (code != 250)
         {
-            error = "FTP : répertoire initial inaccessible (" + text + ")";
+            error = lang::t("FTP : répertoire initial inaccessible (", "FTP: initial folder unavailable (") + text + ")";
             return false;
         }
     }
@@ -225,7 +231,7 @@ bool login(FtpConn &conn, const Config &config, std::string &error)
         return false;
     if (code != 200 && code != 250)
     {
-        error = "FTP : mode binaire refusé (" + text + ")";
+        error = lang::t("FTP : mode binaire refusé (", "FTP: binary mode refused (") + text + ")";
         return false;
     }
     return true;
@@ -250,7 +256,8 @@ FtpConn *ftp_get(const Config &config, std::string &error)
     fresh->fd = net::connect_tcp(config.host, port, 12, connect_error);
     if (fresh->fd < 0)
     {
-        error = "FTP " + config.host + " : " + connect_error;
+        error = lang::ts("FTP ", "FTP ") + config.host +
+                (lang::french() ? " : " : ": ") + connect_error;
         return nullptr;
     }
     if (!login(*fresh, config, error))
@@ -348,7 +355,7 @@ bool open_data_socket(FtpConn &conn, const Config &config, int &data_fd, std::st
         data_fd = net::connect_tcp(host, port, 12, connect_error);
         if (data_fd < 0)
         {
-            error = "FTP : canal de données (" + connect_error + ")";
+            error = lang::t("FTP : canal de données (", "FTP: data channel (") + connect_error + ")";
             return false;
         }
         return true;
@@ -357,19 +364,19 @@ bool open_data_socket(FtpConn &conn, const Config &config, int &data_fd, std::st
         return false;
     if (code != 229)
     {
-        error = "FTP : mode passif refusé (" + text + ")";
+        error = lang::t("FTP : mode passif refusé (", "FTP: passive mode refused (") + text + ")";
         return false;
     }
     const std::size_t marker = text.find("|||");
     if (marker == std::string::npos)
     {
-        error = "FTP : réponse EPSV illisible";
+        error = lang::t("FTP : réponse EPSV illisible", "FTP: unreadable EPSV response");
         return false;
     }
     const std::size_t end = text.find('|', marker + 3);
     if (end == std::string::npos)
     {
-        error = "FTP : réponse EPSV illisible";
+        error = lang::t("FTP : réponse EPSV illisible", "FTP: unreadable EPSV response");
         return false;
     }
     port = std::atoi(text.substr(marker + 3, end - marker - 3).c_str());
@@ -377,7 +384,7 @@ bool open_data_socket(FtpConn &conn, const Config &config, int &data_fd, std::st
     data_fd = net::connect_tcp(config.host, port, 12, connect_error);
     if (data_fd < 0)
     {
-        error = "FTP : canal de données (" + connect_error + ")";
+        error = lang::t("FTP : canal de données (", "FTP: data channel (") + connect_error + ")";
         return false;
     }
     return true;
@@ -405,7 +412,7 @@ bool begin_transfer(const Config &config, FtpConn &conn, const std::string &verb
     }
     if (code != 150 && code != 125)
     {
-        error = "FTP : " + text;
+        error = ftp_prefix() + text;
         ::close(data_fd);
         data_fd = -1;
         return false;
@@ -421,7 +428,7 @@ bool read_reply_only(FtpConn &conn, int &code, std::string &text, std::string &e
     if (first.size() < 3 || first[0] < '0' || first[0] > '9' || first[1] < '0' ||
         first[1] > '9' || first[2] < '0' || first[2] > '9')
     {
-        error = "FTP : réponse illisible (" + first + ")";
+        error = lang::t("FTP : réponse illisible (", "FTP: unreadable response (") + first + ")";
         conn.broken = true;
         return false;
     }
@@ -613,7 +620,7 @@ ListStatus fetch_listing(FtpConn &conn, const Config &config, const std::string 
         ::close(data_fd);
         if (code == 500 || code == 501 || code == 502 || code == 504)
             return ListStatus::unsupported;
-        error = "FTP : " + text;
+        error = ftp_prefix() + text;
         return ListStatus::failed;
     }
     char buffer[8192];
@@ -624,7 +631,7 @@ ListStatus fetch_listing(FtpConn &conn, const Config &config, const std::string 
         if (got < 0)
         {
             ::close(data_fd);
-            error = "FTP : " + recv_error;
+            error = ftp_prefix() + recv_error;
             conn.broken = true;
             return ListStatus::failed;
         }
@@ -637,7 +644,7 @@ ListStatus fetch_listing(FtpConn &conn, const Config &config, const std::string 
         return ListStatus::failed;
     if (code != 226 && code != 250)
     {
-        error = "FTP : " + text;
+        error = ftp_prefix() + text;
         return ListStatus::failed;
     }
     return ListStatus::ok;
@@ -690,7 +697,7 @@ class FtpReader final : public Reader
         const long got = net::recv_some(data_fd_, buffer, size, recv_error);
         if (got < 0)
         {
-            error_ = "FTP : " + recv_error;
+            error_ = ftp_prefix() + recv_error;
             fail();
             return -1;
         }
@@ -721,7 +728,7 @@ class FtpReader final : public Reader
         if (conn_ == nullptr || !read_reply_only(*conn_, code, text, error_))
             return;
         if (code != 226 && code != 250)
-            error_ = "FTP : " + text;
+            error_ = ftp_prefix() + text;
     }
     void fail()
     {
@@ -789,7 +796,7 @@ class FtpWriter final : public Writer
         std::string send_error;
         if (!net::send_all(data_fd_, data, size, send_error))
         {
-            error_ = "FTP : " + send_error;
+            error_ = ftp_prefix() + send_error;
             if (data_fd_ >= 0)
                 ::close(data_fd_);
             data_fd_ = -1;
@@ -819,7 +826,7 @@ class FtpWriter final : public Writer
             return false;
         if (code != 226 && code != 250)
         {
-            error_ = "FTP : " + text;
+            error_ = ftp_prefix() + text;
             return false;
         }
         return true;
@@ -854,7 +861,7 @@ bool simple_command(const Config &config, const std::string &rel, const std::str
                 return false;
             if (code != ok1 && (ok2 < 0 || code != ok2))
             {
-                io_error = "FTP : " + text;
+                io_error = ftp_prefix() + text;
                 return false;
             }
             return true;
@@ -961,7 +968,7 @@ bool ftp_stat(const Config &config, const std::string &rel, RemoteStat &out, std
                 (void)send_command(conn, "CWD " + base, restore_code, restore_text, io_error);
                 return true;
             }
-            io_error = "FTP : " + clean + " introuvable";
+            io_error = ftp_prefix() + clean + lang::t(" introuvable", " not found");
             return false;
         });
 }
@@ -996,14 +1003,14 @@ bool ftp_rename(const Config &config, const std::string &from_rel, const std::st
                 return false;
             if (code != 350)
             {
-                io_error = "FTP : " + text;
+                io_error = ftp_prefix() + text;
                 return false;
             }
             if (!send_command(conn, "RNTO " + ftp_abs(config, to_rel), code, text, io_error))
                 return false;
             if (code != 250)
             {
-                io_error = "FTP : " + text;
+                io_error = ftp_prefix() + text;
                 return false;
             }
             return true;

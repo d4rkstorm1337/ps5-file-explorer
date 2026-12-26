@@ -1,6 +1,7 @@
 // PS5 File Explorer - native file manager backed by the real filesystem.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "concepts/concepts.hpp"
+#include "core/lang.hpp"
 #include "core/tween.hpp"
 #include "fs/explorer_fs.hpp"
 #include "net/remote.hpp"
@@ -75,33 +76,54 @@ constexpr float kMenuPad = 10.0f;
 constexpr float kPickRowH = 50.0f;
 constexpr int kPickRows = 8;
 
-constexpr const char *kTechniques[] = {
+const char *const kTechniquesFr[] = {
+    "Listage POSIX réel avec dossiers en premier et quatre ordres de tri",
+    "Copier, déplacer, renommer, nouveau dossier et supprimer avec progression et annulation",
+    "Sélecteur de destination qui refuse les cibles impossibles (dans une source, même dossier)",
+    "Clavier à l'écran pour renommer ou créer un dossier",
+    "Sélection multiple, menu contextuel et confirmation avant suppression",
+    "Jauge d'espace lue via le helper et aperçu de l'élément ciblé",
+};
+const char *const kTechniquesEn[] = {
     "Real POSIX file listing with folders first and four sort orders",
     "Copy, move, rename, new folder and delete with background progress and cancel",
     "Destination picker that refuses impossible targets (inside a source, same folder)",
     "On-screen keyboard prompt for rename and new folder",
     "Selection marks, context menu and confirmation before destructive actions",
-    "Storage gauge read from statvfs and a preview pane for the focused entry",
+    "Storage gauge read through the helper and a preview pane for the focused entry",
 };
 
-struct KindStyle
-{
-    const char *label;
-    std::uint32_t tint;
-};
-const KindStyle kKindStyles[fsx::kKinds] = {
-    {"Dossier", 0x6fb2ff},      {"Image", 0x5fd6b0},   {"Audio", 0xb9a2ff},
-    {"Vidéo", 0xff9479},        {"Archive", 0xe8c35c}, {"Sauvegarde", 0x63d2f2},
-    {"Texte", 0xb4bdca},        {"Application", 0xff9cc4}, {"Fichier", 0x9aa4b2},
-};
+constexpr std::uint32_t kKindTints[fsx::kKinds] = {
+    0x6fb2ff, 0x5fd6b0, 0xb9a2ff, 0xff9479, 0xe8c35c, 0x63d2f2, 0xb4bdca, 0xff9cc4, 0x9aa4b2};
 
 Color tint_of(fsx::Kind kind)
 {
-    return Color::rgb(kKindStyles[static_cast<int>(kind)].tint);
+    return Color::rgb(kKindTints[static_cast<int>(kind)]);
 }
 const char *label_of(fsx::Kind kind)
 {
-    return kKindStyles[static_cast<int>(kind)].label;
+    switch (kind)
+    {
+    case fsx::Kind::folder:
+        return lang::t("Dossier", "Folder");
+    case fsx::Kind::image:
+        return lang::t("Image", "Image");
+    case fsx::Kind::music:
+        return lang::t("Audio", "Audio");
+    case fsx::Kind::video:
+        return lang::t("Vidéo", "Video");
+    case fsx::Kind::archive:
+        return lang::t("Archive", "Archive");
+    case fsx::Kind::save:
+        return lang::t("Sauvegarde", "Save");
+    case fsx::Kind::text:
+        return lang::t("Texte", "Text");
+    case fsx::Kind::app:
+        return lang::t("Application", "Application");
+    case fsx::Kind::other:
+    default:
+        return lang::t("Fichier", "File");
+    }
 }
 
 enum class Sort : std::uint8_t
@@ -112,9 +134,37 @@ enum class Sort : std::uint8_t
     kind,
 };
 constexpr int kSorts = 4;
-constexpr const char *kSortHints[kSorts] = {"Tri : Nom", "Tri : Taille", "Tri : Date", "Tri : Type"};
-constexpr const char *kSortWords[kSorts] = {"par nom", "plus lourds d'abord", "plus récents d'abord",
-                                            "par type"};
+
+
+const char *sort_hint(int sort)
+{
+    switch (sort)
+    {
+    case 0:
+        return lang::t("Tri : Nom", "Sort: Name");
+    case 1:
+        return lang::t("Tri : Taille", "Sort: Size");
+    case 2:
+        return lang::t("Tri : Date", "Sort: Date");
+    default:
+        return lang::t("Tri : Type", "Sort: Type");
+    }
+}
+
+const char *sort_word(int sort)
+{
+    switch (sort)
+    {
+    case 0:
+        return lang::t("par nom", "by name");
+    case 1:
+        return lang::t("plus lourds d'abord", "largest first");
+    case 2:
+        return lang::t("plus récents d'abord", "newest first");
+    default:
+        return lang::t("par type", "by type");
+    }
+}
 
 enum class Zone : std::uint8_t
 {
@@ -145,11 +195,35 @@ enum MenuItem : int
     kDelete,
     kDetails,
     kNetwork,
+    kLanguage,
     kMenuItems,
 };
-constexpr const char *kMenuLabels[kMenuItems] = {
-    "Ouvrir", "Copier", "Déplacer", "Renommer", "Nouveau dossier",
-    "Supprimer", "Détails", "Réseaux"};
+const char *menu_label(int item)
+{
+    switch (item)
+    {
+    case kOpen:
+        return lang::t("Ouvrir", "Open");
+    case kCopy:
+        return lang::t("Copier", "Copy");
+    case kMove:
+        return lang::t("Déplacer", "Move");
+    case kRename:
+        return lang::t("Renommer", "Rename");
+    case kNewFolder:
+        return lang::t("Nouveau dossier", "New folder");
+    case kDelete:
+        return lang::t("Supprimer", "Delete");
+    case kDetails:
+        return lang::t("Détails", "Details");
+    case kNetwork:
+        return lang::t("Réseaux", "Networks");
+    case kLanguage:
+        return lang::french() ? "Passer en anglais" : "Switch to French";
+    default:
+        return "";
+    }
+}
 
 enum class PromptKind : std::uint8_t
 {
@@ -174,7 +248,8 @@ struct Target
 // ---- small helpers --------------------------------------------------------
 void format_size(std::uint64_t bytes, char *out, std::size_t capacity)
 {
-    static constexpr const char *kUnits[] = {"o", "Ko", "Mo", "Go", "To"};
+    const char *const units[] = {lang::t("o", "B"), lang::t("Ko", "KB"), lang::t("Mo", "MB"),
+                                 lang::t("Go", "GB"), lang::t("To", "TB")};
     double value = static_cast<double>(bytes);
     int unit = 0;
     while (value >= 999.5 && unit < 4)
@@ -183,15 +258,15 @@ void format_size(std::uint64_t bytes, char *out, std::size_t capacity)
         ++unit;
     }
     if (unit == 0)
-        std::snprintf(out, capacity, "%d o", static_cast<int>(bytes));
+        std::snprintf(out, capacity, "%d %s", static_cast<int>(bytes), units[0]);
     else if (unit == 1)
-        std::snprintf(out, capacity, "%.0f Ko", value);
+        std::snprintf(out, capacity, "%.0f %s", value, units[1]);
     else if (value < 9.995)
-        std::snprintf(out, capacity, "%.2f %s", value, kUnits[unit]);
+        std::snprintf(out, capacity, "%.2f %s", value, units[unit]);
     else if (value < 99.95)
-        std::snprintf(out, capacity, "%.1f %s", value, kUnits[unit]);
+        std::snprintf(out, capacity, "%.1f %s", value, units[unit]);
     else
-        std::snprintf(out, capacity, "%.0f %s", value, kUnits[unit]);
+        std::snprintf(out, capacity, "%.0f %s", value, units[unit]);
 }
 
 void format_bytes(std::uint64_t bytes, char *out, std::size_t capacity)
@@ -206,7 +281,7 @@ void format_bytes(std::uint64_t bytes, char *out, std::size_t capacity)
             grouped += ' ';
         grouped += digits[i];
     }
-    std::snprintf(out, capacity, "%s octets", grouped.c_str());
+    std::snprintf(out, capacity, lang::t("%s octets", "%s bytes"), grouped.c_str());
 }
 
 void format_date(std::int64_t mtime, char *out, std::size_t capacity)
@@ -422,7 +497,10 @@ class Explorer final : public app::Concept
   public:
     explicit Explorer(app::Context &context) : context_(context)
     {
+        if (context_.settings.language.empty())
+            i18n::current().select("fr");
         configure_prompt();
+        refresh_info();
         refresh_places();
         for (std::size_t i = 0; i < places_.size(); ++i)
         {
@@ -448,16 +526,7 @@ class Explorer final : public app::Concept
 
     const app::ConceptInfo &info() const override
     {
-        static const app::ConceptInfo kInfo{
-            "explorer",
-            "Explorateur de fichiers",
-            "Gestionnaire de fichiers natif : copier, déplacer, renommer, supprimer",
-            "src/concepts/explorer.cpp",
-            audio::SoundSet::paper,
-            kAccent,
-            kTechniques,
-        };
-        return kInfo;
+        return info_;
     }
 
     void enter() override
@@ -578,16 +647,48 @@ class Explorer final : public app::Concept
     {
         prompt_.style.theme = ui::default_theme();
         prompt_.style.width = 1000.0f;
-        prompt_.style.done_label = "Valider";
-        prompt_.style.cancel_label = "Annuler";
+        prompt_.style.done_label = lang::t("Valider", "Confirm");
+        prompt_.style.cancel_label = lang::t("Annuler", "Cancel");
         prompt_.style.max_length = 180;
         prompt_.style.auto_capital = false;
         prompt_.style.trim = true;
-        prompt_.style.empty_error = "Saisissez un nom";
+        prompt_.style.empty_error = lang::t("Saisissez un nom", "Enter a name");
         prompt_.keyboard.style.bindings = ui::KeyboardBindings::standard();
-        prompt_.keyboard.style.space_label = "Espace";
-        prompt_.keyboard.style.done_label = "Valider";
+        prompt_.keyboard.style.space_label = lang::t("Espace", "Space");
+        prompt_.keyboard.style.done_label = lang::t("Valider", "Confirm");
         prompt_.set_bounds({0.0f, 0.0f, gfx::kVirtualWidth, gfx::kVirtualHeight});
+    }
+
+    void refresh_info()
+    {
+        if (lang::french())
+            info_ = app::ConceptInfo{"explorer", "Explorateur de fichiers",
+                                     "Gestionnaire de fichiers natif : copier, déplacer, renommer, "
+                                     "supprimer",
+                                     "src/concepts/explorer.cpp", audio::SoundSet::paper,
+                                     kAccent,
+                                     std::span<const char *const>(kTechniquesFr,
+                                                                  std::size(kTechniquesFr))};
+        else
+            info_ = app::ConceptInfo{"explorer", "File Explorer",
+                                     "Native file manager: copy, move, rename, delete",
+                                     "src/concepts/explorer.cpp", audio::SoundSet::paper,
+                                     kAccent,
+                                     std::span<const char *const>(kTechniquesEn,
+                                                                  std::size(kTechniquesEn))};
+    }
+
+    void toggle_language(app::Feedback &feedback)
+    {
+        const std::string target = lang::toggle_target();
+        context_.settings.language = target;
+        i18n::current().select(target);
+        context_.settings_changed = true;
+        configure_prompt();
+        refresh_info();
+        refresh_places();
+        show_toast(target == "en" ? "Language: English" : "Langue : Français", kGreen);
+        feedback.play(audio::Cue::select);
     }
 
     void refresh_places()
@@ -597,7 +698,7 @@ class Explorer final : public app::Concept
             keep = places_[static_cast<std::size_t>(place_)].path;
         std::vector<fsx::Place> fresh = fsx::discover_places();
         if (fresh.empty())
-            fresh.push_back({"/", "Racine", false, true});
+            fresh.push_back({"/", lang::t("Racine", "Root"), false, true});
         places_ = std::move(fresh);
         place_ = 0;
         for (std::size_t i = 0; i < places_.size(); ++i)
@@ -1097,7 +1198,7 @@ class Explorer final : public app::Concept
 
     bool menu_enabled(int item) const
     {
-        if (item == kNetwork)
+        if (item == kNetwork || item == kLanguage)
             return true;
         if (menu_targets_.empty())
             return item == kNewFolder;
@@ -1113,11 +1214,11 @@ class Explorer final : public app::Concept
         menu_targets_ = targets();
         const bool single = menu_targets_.size() <= 1;
         if (menu_targets_.empty())
-            menu_title_ = "Dossier vide";
+            menu_title_ = lang::t("Dossier vide", "Empty folder");
         else if (single)
             menu_title_ = menu_targets_[0].name;
         else
-            menu_title_ = std::to_string(menu_targets_.size()) + " éléments";
+            menu_title_ = std::to_string(menu_targets_.size()) + lang::t(" éléments", " items");
         if (menu_targets_.empty())
             menu_item_ = kNewFolder;
         else if (single && menu_targets_[0].dir)
@@ -1186,7 +1287,7 @@ class Explorer final : public app::Concept
             case kNewFolder:
                 layer_ = Layer::none;
                 start_prompt(PromptKind::new_folder, std::string(),
-                             fsx::unique_destination(cwd_, "Nouveau dossier", true), feedback);
+                             fsx::unique_destination(cwd_, lang::t("Nouveau dossier", "New folder"), true), feedback);
                 feedback.play(audio::Cue::select);
                 break;
             case kDelete:
@@ -1207,6 +1308,10 @@ class Explorer final : public app::Concept
             case kNetwork:
                 layer_ = Layer::none;
                 open_network(feedback);
+                break;
+            case kLanguage:
+                layer_ = Layer::none;
+                toggle_language(feedback);
                 break;
             default:
                 break;
@@ -1284,7 +1389,7 @@ class Explorer final : public app::Concept
         if (sources.size() == 1)
             pick_what_ = sources[0].name;
         else
-            pick_what_ = std::to_string(sources.size()) + " éléments";
+            pick_what_ = std::to_string(sources.size()) + lang::t(" éléments", " items");
         if (load_picker_dir(cwd_, ""))
         {
             layer_ = Layer::picker;
@@ -1387,16 +1492,16 @@ class Explorer final : public app::Concept
         if (progress.cancelled)
         {
             if (progress.type == fsx::JobType::remove)
-                show_toast("Suppression interrompue.", kWarn);
+                show_toast(lang::t("Suppression interrompue.", "Deletion interrupted."), kWarn);
             else
-                show_toast("Opération annulée. Les éléments déjà traités sont conservés.", kWarn);
+                show_toast(lang::t("Opération annulée. Les éléments déjà traités sont conservés.", "Operation cancelled. Items already processed are kept."), kWarn);
             feedback.play(audio::Cue::back);
             return;
         }
         if (progress.failed)
         {
             const std::string message =
-                progress.error.empty() ? "Opération impossible" : "Échec : " + progress.error;
+                progress.error.empty() ? lang::t("Opération impossible", "Operation failed") : lang::t("Échec : ", "Failed: ") + progress.error;
             show_toast(message, kDanger);
             feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
             return;
@@ -1404,19 +1509,19 @@ class Explorer final : public app::Concept
         const std::string where = fsx::base_name(progress.destination);
         if (progress.type == fsx::JobType::copy)
         {
-            std::snprintf(text, sizeof(text), "Copié vers « %s »", where.c_str());
+            std::snprintf(text, sizeof(text), lang::t("Copié vers « %s »", "Copied to “%s”"), where.c_str());
             show_toast(text, kGreen);
             feedback.play(audio::Cue::complete);
         }
         else if (progress.type == fsx::JobType::move)
         {
-            std::snprintf(text, sizeof(text), "Déplacé vers « %s »", where.c_str());
+            std::snprintf(text, sizeof(text), lang::t("Déplacé vers « %s »", "Moved to “%s”"), where.c_str());
             show_toast(text, kGreen);
             feedback.play(audio::Cue::complete);
         }
         else
         {
-            show_toast("Suppression terminée", kGreen);
+            show_toast(lang::t("Suppression terminée", "Deletion complete"), kGreen);
             feedback.play(audio::Cue::erase, 0.95f);
         }
     }
@@ -1429,16 +1534,16 @@ class Explorer final : public app::Concept
         confirm_targets_ = items;
         if (items.size() == 1)
         {
-            confirm_title_ = items[0].dir ? "Supprimer ce dossier ?" : "Supprimer ce fichier ?";
+            confirm_title_ = items[0].dir ? lang::t("Supprimer ce dossier ?", "Delete this folder?") : lang::t("Supprimer ce fichier ?", "Delete this file?");
             confirm_name_ = items[0].name;
         }
         else
         {
-            confirm_title_ = "Supprimer " + std::to_string(items.size()) + " éléments ?";
-            confirm_name_ = items[0].name + " et " + std::to_string(items.size() - 1) +
-                            (items.size() == 2 ? " autre" : " autres");
+            confirm_title_ = lang::t("Supprimer ", "Delete ") + std::to_string(items.size()) + lang::t(" éléments ?", " items?");
+            confirm_name_ = items[0].name + lang::t(" et ", " and ") + std::to_string(items.size() - 1) +
+                            (items.size() == 2 ? lang::t(" autre", " other") : lang::t(" autres", " others"));
         }
-        confirm_body_ = "Cette action est définitive et ne peut pas être annulée.";
+        confirm_body_ = lang::t("Cette action est définitive et ne peut pas être annulée.", "This action is permanent and cannot be undone.");
         confirm_choice_ = 0;
         confirm_pos_.snap(0.0f);
         layer_ = Layer::confirm;
@@ -1474,7 +1579,7 @@ class Explorer final : public app::Concept
             {
                 deny(feedback);
                 layer_ = Layer::none;
-                show_toast("Suppression impossible", kDanger);
+                show_toast(lang::t("Suppression impossible", "Deletion failed"), kDanger);
                 return;
             }
             job_cancel_sent_ = false;
@@ -1524,16 +1629,16 @@ class Explorer final : public app::Concept
         prompt_.style.password = false;
         prompt_.style.allow_empty = false;
         prompt_.style.max_length = 180;
-        prompt_.style.empty_error = "Saisissez un nom";
+        prompt_.style.empty_error = lang::t("Saisissez un nom", "Enter a name");
         if (kind == PromptKind::rename)
         {
-            prompt_.set_title("Renommer");
-            prompt_.field.set_placeholder("Nouveau nom");
+            prompt_.set_title(lang::t("Renommer", "Rename"));
+            prompt_.field.set_placeholder(lang::t("Nouveau nom", "New name"));
         }
         else
         {
-            prompt_.set_title("Nouveau dossier");
-            prompt_.field.set_placeholder("Nom du dossier");
+            prompt_.set_title(lang::t("Nouveau dossier", "New folder"));
+            prompt_.field.set_placeholder(lang::t("Nom du dossier", "Folder name"));
         }
         prompt_.field.set_error("");
         prompt_.open(feedback, initial);
@@ -1567,7 +1672,7 @@ class Explorer final : public app::Concept
         {
             if (!net_field_set(net_edit_field_, wanted))
             {
-                prompt_.field.set_error("Port invalide (1 à 65535)");
+                prompt_.field.set_error(lang::t("Port invalide (1 à 65535)", "Invalid port (1–65535)"));
                 prompt_.open(feedback, wanted);
                 layer_ = prompt_return_;
                 return;
@@ -1598,7 +1703,7 @@ class Explorer final : public app::Concept
             }
             layer_ = Layer::none;
             reload_current(fsx::base_name(out));
-            std::snprintf(text, sizeof(text), "Renommé en « %s »", fsx::base_name(out).c_str());
+            std::snprintf(text, sizeof(text), lang::t("Renommé en « %s »", "Renamed to “%s”"), fsx::base_name(out).c_str());
             show_toast(text, kGreen);
             feedback.play(audio::Cue::complete);
         }
@@ -1614,7 +1719,7 @@ class Explorer final : public app::Concept
             }
             layer_ = Layer::none;
             reload_current(wanted);
-            std::snprintf(text, sizeof(text), "Dossier « %s » créé", wanted.c_str());
+            std::snprintf(text, sizeof(text), lang::t("Dossier « %s » créé", "Folder “%s” created"), wanted.c_str());
             show_toast(text, kGreen);
             feedback.play(audio::Cue::complete);
         }
@@ -1637,17 +1742,17 @@ class Explorer final : public app::Concept
         switch (index)
         {
         case 0:
-            return "Nom";
+            return lang::t("Nom", "Name");
         case 1:
-            return "Adresse IP du PC";
+            return lang::t("Adresse IP du PC", "PC IP address");
         case 2:
-            return ftp ? "Port" : "Partage";
+            return ftp ? "Port" : lang::t("Partage", "Share");
         case 3:
-            return "Utilisateur";
+            return lang::t("Utilisateur", "Username");
         case 4:
-            return "Mot de passe";
+            return lang::t("Mot de passe", "Password");
         case 5:
-            return ftp ? "Répertoire initial" : "Domaine";
+            return ftp ? lang::t("Répertoire initial", "Initial folder") : lang::t("Domaine", "Domain");
         default:
             return "";
         }
@@ -1659,17 +1764,17 @@ class Explorer final : public app::Concept
         switch (index)
         {
         case 0:
-            return "ex. PC de salon";
+            return lang::t("ex. PC de salon", "e.g. Living room PC");
         case 1:
-            return "ex. 192.168.1.10";
+            return lang::t("ex. 192.168.1.10", "e.g. 192.168.1.10");
         case 2:
-            return ftp ? "21" : "ex. Users";
+            return ftp ? "21" : lang::t("ex. Users", "e.g. Users");
         case 3:
-            return ftp ? "anonymous" : "nom du compte Windows";
+            return ftp ? "anonymous" : lang::t("nom du compte Windows", "Windows account name");
         case 4:
-            return "optionnel";
+            return lang::t("optionnel", "optional");
         case 5:
-            return ftp ? "/" : "optionnel";
+            return ftp ? "/" : lang::t("optionnel", "optional");
         default:
             return "";
         }
@@ -1784,11 +1889,11 @@ class Explorer final : public app::Concept
         prompt_.style.password = index == 4;
         prompt_.style.allow_empty = true;
         prompt_.style.max_length = 180;
-        prompt_.style.empty_error = "Champ requis";
+        prompt_.style.empty_error = lang::t("Champ requis", "Required field");
         prompt_.field.set_error("");
         const std::string protocol =
             net_draft_.protocol == remote::Protocol::ftp ? "FTP" : "SMB";
-        prompt_.set_title("Connexion " + protocol + " — " + net_field_label(index));
+        prompt_.set_title(lang::t("Connexion ", "Connection ") + protocol + " — " + net_field_label(index));
         prompt_.field.set_placeholder(net_field_hint(index));
         prompt_kind_ = PromptKind::network_field;
         prompt_return_ = Layer::network;
@@ -1818,7 +1923,7 @@ class Explorer final : public app::Concept
         {
             layer_ = Layer::none;
             zone_ = Zone::list;
-            show_toast("Connecté à « " + net_draft_.name + " »", kGreen);
+            show_toast(lang::t("Connecté à « ", "Connected to “") + net_draft_.name + lang::t(" »", "”"), kGreen);
             feedback.play(audio::Cue::complete);
             return;
         }
@@ -1902,7 +2007,7 @@ class Explorer final : public app::Concept
                         refresh_places();
                         const int max_focus = std::max(0, net_item_count() - 1);
                         net_focus_ = std::min(net_focus_, max_focus);
-                        show_toast("Connexion supprimée", kGreen);
+                        show_toast(lang::t("Connexion supprimée", "Connection deleted"), kGreen);
                         feedback.play(audio::Cue::erase, 0.95f);
                     }
                     else
@@ -1970,12 +2075,12 @@ class Explorer final : public app::Concept
             const float x = panel.x + 40;
             const float w = panel.w - 80;
             const std::string heading =
-                (net_draft_.id.empty() ? "NOUVELLE CONNEXION " : "MODIFIER LA CONNEXION ") +
+                (net_draft_.id.empty() ? lang::t("NOUVELLE CONNEXION ", "NEW CONNECTION ") : lang::t("MODIFIER LA CONNEXION ", "EDIT CONNECTION ")) +
                 (ftp ? std::string("FTP") : std::string("SMB"));
             ui::text(list, fonts.semibold, heading, x, panel.y + 56, 15, kAccent,
                      gfx::Align::left, 3.0f);
             fit_text(list, fonts.regular,
-                     "Adresse IP numérique du PC (ex. 192.168.1.10), pas de nom de domaine.",
+                     lang::t("Adresse IP numérique du PC (ex. 192.168.1.10), pas de nom de domaine.", "Numeric PC IP address (e.g. 192.168.1.10), no hostname."),
                      x, panel.y + 94, 20, kInk.with_alpha(0.62f), w);
             list.rounded_rect({panel.x + 24, panel.y + 118, panel.w - 48, 1}, 0,
                               kWhite.with_alpha(0.1f));
@@ -2013,7 +2118,7 @@ class Explorer final : public app::Concept
                          box.cy() + 7.5f, 22, ink, box.w - 36);
             }
             fit_text(list, fonts.regular,
-                     "Square enregistre et se connecte · Confirmer modifie le champ.",
+                     lang::t("Square enregistre et se connecte · Confirmer modifie le champ.", "Square saves and connects · Confirm edits the field."),
                      x, panel.y + panel.h - 34, 19, kInk.with_alpha(0.45f), w);
             pop_layer(list);
             return;
@@ -2023,10 +2128,10 @@ class Explorer final : public app::Concept
         glass_panel(list, glass, panel, kDialogRadius);
         const float x = panel.x + 40;
         const float w = panel.w - 80;
-        ui::text(list, fonts.semibold, "CONNEXIONS RÉSEAU", x, panel.y + 56, 15, kAccent,
+        ui::text(list, fonts.semibold, lang::t("CONNEXIONS RÉSEAU", "NETWORK CONNECTIONS"), x, panel.y + 56, 15, kAccent,
                  gfx::Align::left, 3.0f);
         fit_text(list, fonts.regular,
-                 "FTP et partages Samba (SMB2) — copiez des fichiers entre la PS5 et votre PC.",
+                 lang::t("FTP et partages Samba (SMB2) — copiez des fichiers entre la PS5 et votre PC.", "FTP and Samba shares (SMB2) — copy files between the PS5 and your PC."),
                  x, panel.y + 94, 21, kInk.with_alpha(0.65f), w);
         list.rounded_rect({panel.x + 24, panel.y + 124, panel.w - 48, 1}, 0,
                           kWhite.with_alpha(0.1f));
@@ -2067,13 +2172,13 @@ class Explorer final : public app::Concept
             std::string detail;
             if (i == 0)
             {
-                title = "Nouvelle connexion FTP";
-                detail = "Serveur FTP sur votre PC (port 21)";
+                title = lang::t("Nouvelle connexion FTP", "New FTP connection");
+                detail = lang::t("Serveur FTP sur votre PC (port 21)", "FTP server on your PC (port 21)");
             }
             else if (i == 1)
             {
-                title = "Nouvelle connexion SMB";
-                detail = "Partage Windows / Samba (SMB2)";
+                title = lang::t("Nouvelle connexion SMB", "New SMB connection");
+                detail = lang::t("Partage Windows / Samba (SMB2)", "Windows / Samba share (SMB2)");
             }
             else
             {
@@ -2091,7 +2196,7 @@ class Explorer final : public app::Concept
             fit_text(list, fonts.regular, detail, panel.x + 98, cy + 23.0f, 18,
                      kInk.with_alpha(0.5f), w - 60);
         }
-        fit_text(list, fonts.regular, "Les connexions sont enregistrées sur la PS5.",
+        fit_text(list, fonts.regular, lang::t("Les connexions sont enregistrées sur la PS5.", "Connections are saved on the PS5."),
                  x, panel.y + panel.h - 30, 18, kInk.with_alpha(0.4f), w);
         pop_layer(list);
     }
@@ -2103,11 +2208,11 @@ class Explorer final : public app::Concept
         switch (sort)
         {
         case Sort::name:
-            return kListX + kNameX + font.measure("NOM", 15, 3.0f) + 14;
+            return kListX + kNameX + font.measure(lang::t("NOM", "NAME"), 15, 3.0f) + 14;
         case Sort::kind:
             return kListX + kKindX + font.measure("TYPE", 15, 3.0f) + 14;
         case Sort::size:
-            return kListX + kSizeX - font.measure("TAILLE", 15, 3.0f) - 16;
+            return kListX + kSizeX - font.measure(lang::t("TAILLE", "SIZE"), 15, 3.0f) - 16;
         case Sort::date:
             return kListX + kDateX - font.measure("DATE", 15, 3.0f) - 16;
         }
@@ -2263,8 +2368,8 @@ class Explorer final : public app::Concept
 
         std::snprintf(text, sizeof(text), "%d %s · %s",
                       static_cast<int>(entries_.size()),
-                      entries_.size() == 1 ? "élément" : "éléments",
-                      kSortWords[static_cast<int>(sort_)]);
+                      entries_.size() == 1 ? lang::t("élément", "item") : lang::t("éléments", "items"),
+                      sort_word(static_cast<int>(sort_)));
         ui::text(list, fonts.regular, text, kMargin, 144, 20, kInk.with_alpha(0.5f));
         list.pop_transform();
         list.pop_opacity();
@@ -2277,7 +2382,7 @@ class Explorer final : public app::Concept
     {
         const ui::Fonts &fonts = context_.fonts;
         const int here = current_place();
-        const std::string label = here >= 0 ? places_[static_cast<std::size_t>(here)].name : "Disque";
+        const std::string label = here >= 0 ? places_[static_cast<std::size_t>(here)].name : lang::t("Disque", "Disk");
         char text[96];
         char size[32];
         const float enter = in(1);
@@ -2288,13 +2393,13 @@ class Explorer final : public app::Concept
         if (space_.ok)
         {
             format_size(space_.free, size, sizeof(size));
-            std::snprintf(text, sizeof(text), "%s libres", size);
+            std::snprintf(text, sizeof(text), lang::t("%s libres", "%s free"), size);
             ui::text(list, fonts.mono, text, kRight, 98, kMonoSize, kInk.with_alpha(0.9f),
                      gfx::Align::right);
         }
         else
         {
-            ui::text(list, fonts.mono, "Espace inconnu", kRight, 98, kMonoSize,
+            ui::text(list, fonts.mono, lang::t("Espace inconnu", "Unknown space"), kRight, 98, kMonoSize,
                      kInk.with_alpha(0.55f), gfx::Align::right);
         }
         const Rect bar{kPreviewX, 116, kPreviewW, 10};
@@ -2312,7 +2417,7 @@ class Explorer final : public app::Concept
             format_size(space_.total - space_.free, size, sizeof(size));
             char total[32];
             format_size(space_.total, total, sizeof(total));
-            std::snprintf(text, sizeof(text), "Utilisé %s · %d%% sur %s", size,
+            std::snprintf(text, sizeof(text), lang::t("Utilisé %s · %d%% sur %s", "Used %s · %d%% of %s"), size,
                           static_cast<int>(tween::clamp01(gauge_fx_.value) * 100.0f + 0.5f), total);
         }
         else
@@ -2321,9 +2426,9 @@ class Explorer final : public app::Concept
             const char *status = explorer_space_status();
             std::snprintf(text, sizeof(text), "%s", status != nullptr && status[0] != '\0'
                                                        ? status
-                                                       : "Espace indisponible");
+                                                       : lang::t("Espace indisponible", "Space unavailable"));
 #else
-            std::snprintf(text, sizeof(text), "Espace indisponible");
+            std::snprintf(text, sizeof(text), "%s", lang::t("Espace indisponible", "Space unavailable"));
 #endif
         }
         fit_text(list, fonts.regular, text, kPreviewX + 20, 151, 19, kInk.with_alpha(0.65f),
@@ -2338,7 +2443,7 @@ class Explorer final : public app::Concept
         const float enter = in(2);
         list.push_opacity(enter);
         list.push_transform(1.0f, 0, 0, -18.0f * (1.0f - enter), 0);
-        ui::text(list, fonts.semibold, "EMPLACEMENTS", kRailX + 14, kHeaderY, 15,
+        ui::text(list, fonts.semibold, lang::t("EMPLACEMENTS", "PLACES"), kRailX + 14, kHeaderY, 15,
                  kInk.with_alpha(0.5f), gfx::Align::left, 3.0f);
 
         const float active = zone_ == Zone::rail && layer_ == Layer::none ? 1.0f : 0.0f;
@@ -2389,9 +2494,9 @@ class Explorer final : public app::Concept
             ui::text(list, fonts.semibold, label, kListX + x, kHeaderY, 15,
                      sorted ? kAccent : kInk.with_alpha(0.5f), align, 3.0f);
         };
-        caption("NOM", kNameX, gfx::Align::left, Sort::name);
+        caption(lang::t("NOM", "NAME"), kNameX, gfx::Align::left, Sort::name);
         caption("TYPE", kKindX, gfx::Align::left, Sort::kind);
-        caption("TAILLE", kSizeX, gfx::Align::right, Sort::size);
+        caption(lang::t("TAILLE", "SIZE"), kSizeX, gfx::Align::right, Sort::size);
         caption("DATE", kDateX, gfx::Align::right, Sort::date);
         const bool descending = sort_ == Sort::size || sort_ == Sort::date;
         list.triangle({arrow_x_.value - 5, kHeaderY - 13, 10, 10}, kAccent, 0.0f,
@@ -2409,9 +2514,9 @@ class Explorer final : public app::Concept
             list.push_opacity(0.55f);
             draw_icon(list, fsx::Kind::folder, cx, kListTop + 236, 76);
             list.pop_opacity();
-            ui::text(list, fonts.semibold, "Ce dossier est vide", cx, kListTop + 380, 28, kInk,
+            ui::text(list, fonts.semibold, lang::t("Ce dossier est vide", "This folder is empty"), cx, kListTop + 380, 28, kInk,
                      gfx::Align::center);
-            ui::text(list, fonts.regular, "Options pour créer un dossier ici.", cx,
+            ui::text(list, fonts.regular, lang::t("Options pour créer un dossier ici.", "Press Options to create a folder here."), cx,
                      kListTop + 420, 22, kInk.with_alpha(0.55f), gfx::Align::center);
             list.pop_opacity();
         }
@@ -2520,16 +2625,16 @@ class Explorer final : public app::Concept
         };
         if (entry.dir)
         {
-            fact("Type", "Dossier", fonts.mono);
+            fact("Type", lang::t("Dossier", "Folder"), fonts.mono);
         }
         else
         {
             format_size(entry.size, value, sizeof(value));
-            fact("Taille", value, fonts.mono);
+            fact(lang::t("Taille", "Size"), value, fonts.mono);
         }
         format_datetime(entry.mtime, value, sizeof(value));
-        fact("Modifié", value, fonts.mono);
-        fact("Dans", parent_display(entry.path), fonts.regular);
+        fact(lang::t("Modifié", "Modified"), value, fonts.mono);
+        fact(lang::t("Dans", "In"), parent_display(entry.path), fonts.regular);
         list.pop_opacity();
     }
 
@@ -2582,8 +2687,11 @@ class Explorer final : public app::Concept
         list.rounded_rect(bar, 16, Color::rgb(0x202a38));
         list.bordered_rect(bar, 16, kClear, 1.5f, kAccent.with_alpha(0.55f));
         draw_check(list, bar.x + 34, bar.cy(), 13, kAccent, kGraphite);
-        std::snprintf(text, sizeof(text), "%d sélectionné%s", bar_count_,
-                      bar_count_ > 1 ? "s" : "");
+        if (lang::french())
+            std::snprintf(text, sizeof(text), "%d sélectionné%s", bar_count_,
+                          bar_count_ > 1 ? "s" : "");
+        else
+            std::snprintf(text, sizeof(text), "%d selected", bar_count_);
         float x = bar.x + 60;
         x += ui::text(list, fonts.semibold, text, x, bar.cy() + 9, 24, kInk);
         if (bar_bytes_ > 0)
@@ -2597,8 +2705,8 @@ class Explorer final : public app::Concept
         layout.text_size = 22;
         layout.cy = bar.cy();
         layout.item_gap = 30;
-        const ui::Hint hints[] = {{ui::Button::options, "Actions"},
-                                  {ui::Button::back, "Effacer"}};
+        const ui::Hint hints[] = {{ui::Button::options, lang::t("Actions", "Actions")},
+                                  {ui::Button::back, lang::t("Effacer", "Clear")}};
         ui::draw_hints(list, fonts, ui::GlyphStyle::dark(context_.settings.swap_confirm), hints, 2,
                        bar.x + bar.w - 24, true, layout);
         list.pop_opacity();
@@ -2646,9 +2754,9 @@ class Explorer final : public app::Concept
         const bool blocked = !menu_enabled(menu_item_);
         if (blocked)
         {
-            const char *why = "Un élément à la fois";
+            const char *why = lang::t("Un élément à la fois", "One item at a time");
             if (menu_targets_.size() == 1 && menu_item_ == kOpen)
-                why = "Dossier uniquement";
+                why = lang::t("Dossier uniquement", "Folders only");
             ui::text(list, fonts.regular, why, panel.x + 20, panel.y + kMenuPad + 28, 20, kWarn);
         }
         else
@@ -2673,7 +2781,7 @@ class Explorer final : public app::Concept
             Color ink = i == kDelete ? kDanger : kInk;
             if (focused && enabled)
                 ink = Color::rgb(0x0b1220);
-            ui::text(list, focused ? fonts.semibold : fonts.regular, kMenuLabels[i], panel.x + 24,
+            ui::text(list, focused ? fonts.semibold : fonts.regular, menu_label(i), panel.x + 24,
                      cy + 24 * 0.35f, 23, ink.with_alpha(enabled ? 1.0f : 0.32f));
         }
         list.pop_transform();
@@ -2689,11 +2797,11 @@ class Explorer final : public app::Concept
         char size[32];
         push_layer(list, Layer::picker, panel);
         glass_panel(list, glass, panel, kDialogRadius);
-        ui::text(list, fonts.semibold, pick_move_ ? "DÉPLACER VERS" : "COPIER VERS", panel.x + 40,
+        ui::text(list, fonts.semibold, pick_move_ ? lang::t("DÉPLACER VERS", "MOVE TO") : lang::t("COPIER VERS", "COPY TO"), panel.x + 40,
                  panel.y + 54, 15, kAccent, gfx::Align::left, 3.0f);
         fit_text(list, fonts.semibold, pick_what_, panel.x + 40, panel.y + 94, 26, kInk, 520);
         if (pick_sources_.size() > 1)
-            ui::text(list, fonts.mono, std::to_string(pick_sources_.size()) + " éléments",
+            ui::text(list, fonts.mono, std::to_string(pick_sources_.size()) + lang::t(" éléments", " items"),
                      panel.x + panel.w - 40, panel.y + 94, kMonoSize, kInk.with_alpha(0.6f),
                      gfx::Align::right);
         fit_text(list, fonts.regular, pick_dir_, panel.x + 40, panel.y + 132, 21,
@@ -2705,7 +2813,7 @@ class Explorer final : public app::Concept
         list.push_clip({panel.x + 16, top, panel.w - 32, view});
         if (pick_entries_.empty())
         {
-            ui::text(list, fonts.regular, "Aucun sous-dossier", panel.x + panel.w * 0.5f,
+            ui::text(list, fonts.regular, lang::t("Aucun sous-dossier", "No subfolders"), panel.x + panel.w * 0.5f,
                      top + view * 0.5f, 24, kInk.with_alpha(0.5f), gfx::Align::center);
         }
         else
@@ -2748,7 +2856,7 @@ class Explorer final : public app::Concept
         else
         {
             const fsx::SpaceInfo info = fsx::space_info(pick_dir_);
-            ui::text(list, fonts.regular, "Espace libre", panel.x + 40, foot, 21,
+            ui::text(list, fonts.regular, lang::t("Espace libre", "Free space"), panel.x + 40, foot, 21,
                      kInk.with_alpha(0.55f));
             if (info.ok)
             {
@@ -2776,16 +2884,16 @@ class Explorer final : public app::Concept
         const float x = panel.x + 44;
         const float w = panel.w - 88;
         const fsx::JobProgress &p = job_prog_;
-        fit_text(list, fonts.semibold, p.title.empty() ? "Opération en cours" : p.title, x,
+        fit_text(list, fonts.semibold, p.title.empty() ? lang::t("Opération en cours", "Operation in progress") : p.title, x,
                  panel.y + 66, 30, kInk, w);
         if (p.type == fsx::JobType::remove)
         {
-            ui::text(list, fonts.regular, "Suppression définitive", x, panel.y + 100, 22,
+            ui::text(list, fonts.regular, lang::t("Suppression définitive", "Permanent deletion"), x, panel.y + 100, 22,
                      kDanger.with_alpha(0.85f));
         }
         else
         {
-            fit_text(list, fonts.regular, "vers " + p.destination, x, panel.y + 100, 22,
+            fit_text(list, fonts.regular, lang::t("vers ", "to ") + p.destination, x, panel.y + 100, 22,
                      kInk.with_alpha(0.55f), w);
         }
         if (!p.current.empty())
@@ -2824,7 +2932,7 @@ class Explorer final : public app::Concept
         }
         else
         {
-            std::snprintf(text, sizeof(text), "%llu / %llu éléments",
+            std::snprintf(text, sizeof(text), lang::t("%llu / %llu éléments", "%llu / %llu items"),
                           static_cast<unsigned long long>(p.items_done),
                           static_cast<unsigned long long>(p.items_total));
         }
@@ -2842,7 +2950,7 @@ class Explorer final : public app::Concept
         const Rect cancel{panel.cx() - 110, panel.y + 260, 220, 56};
         list.glow(cancel, kRadius + 4, 12, kAccent.with_alpha(0.14f + 0.08f * breath()));
         list.bordered_rect(cancel, kRadius + 4, kAccent.with_alpha(0.16f), 2, kAccent);
-        ui::text(list, fonts.semibold, job_cancel_sent_ ? "Annulation..." : "Annuler", cancel.cx(),
+        ui::text(list, fonts.semibold, job_cancel_sent_ ? lang::t("Annulation...", "Cancelling...") : lang::t("Annuler", "Cancel"), cancel.cx(),
                  cancel.cy() + 9, 24, kInk, gfx::Align::center);
         pop_layer(list);
     }
@@ -2884,9 +2992,9 @@ class Explorer final : public app::Concept
         list.glow(ring, kRadius + 4, 14, hot.with_alpha(0.3f));
         list.rounded_rect(ring, kRadius + 4, hot);
         const Color dark = Color::rgb(0x0b1220);
-        ui::text(list, fonts.semibold, "Annuler", left.cx(), left.cy() + 9, 26,
+        ui::text(list, fonts.semibold, lang::t("Annuler", "Cancel"), left.cx(), left.cy() + 9, 26,
                  confirm_choice_ == 0 ? dark : kInk, gfx::Align::center);
-        ui::text(list, fonts.semibold, "Supprimer", right.cx(), right.cy() + 9, 26,
+        ui::text(list, fonts.semibold, lang::t("Supprimer", "Delete"), right.cx(), right.cy() + 9, 26,
                  confirm_choice_ == 1 ? dark : kDanger, gfx::Align::center);
         pop_layer(list);
     }
@@ -2918,20 +3026,20 @@ class Explorer final : public app::Concept
         fact("Type", label_of(entry.kind), fonts.regular);
         if (entry.dir)
         {
-            fact("Contient", std::to_string(details_children_) + " élément" +
+            fact(lang::t("Contient", "Contains"), std::to_string(details_children_) + lang::t(" élément", " item") +
                                  (details_children_ == 1 ? "" : "s"),
                  fonts.mono);
         }
         else
         {
             format_size(entry.size, value, sizeof(value));
-            fact("Taille", value, fonts.mono);
+            fact(lang::t("Taille", "Size"), value, fonts.mono);
             format_bytes(entry.size, value, sizeof(value));
-            fact("Exactement", value, fonts.mono);
+            fact(lang::t("Exactement", "Exact size"), value, fonts.mono);
         }
         format_datetime(entry.mtime, value, sizeof(value));
-        fact("Modifié", value, fonts.mono);
-        fact("Emplacement", parent_display(entry.path), fonts.regular);
+        fact(lang::t("Modifié", "Modified"), value, fonts.mono);
+        fact(lang::t("Emplacement", "Location"), parent_display(entry.path), fonts.regular);
         fit_text(list, fonts.regular, entry.path, x, panel.y + panel.h - 44, 19,
                  kInk.with_alpha(0.45f), w);
         pop_layer(list);
@@ -2955,7 +3063,7 @@ class Explorer final : public app::Concept
     }
 
     // Sine-wave credit scroller in the free bottom-left space, entering from
-    // just left of the leftmost controller hint (the X of "Ouvrir").
+    // just left of the leftmost controller hint (the X of lang::t("Ouvrir", "Open")).
     void draw_ticker(gfx::DrawList &list, float right_edge) const
     {
         constexpr std::string_view kText = "dark-explorer by darkstorm , hey idiot-squad where are you ? :)";
@@ -3009,11 +3117,11 @@ class Explorer final : public app::Concept
         const ui::GlyphStyle style = ui::GlyphStyle::dark(context_.settings.swap_confirm);
         if (prompt_.is_open())
         {
-            const ui::Hint hints[] = {{ui::Button::confirm, "Valider"},
-                                       {ui::Button::square, "Effacer"},
-                                       {ui::Button::triangle, "Espace"},
-                                       {ui::Button::l1, "Tout effacer"},
-                                       {ui::Button::back, "Annuler"}};
+            const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Valider", "Confirm")},
+                                       {ui::Button::square, lang::t("Effacer", "Clear")},
+                                       {ui::Button::triangle, lang::t("Espace", "Space")},
+                                       {ui::Button::l1, lang::t("Tout effacer", "Clear all")},
+                                       {ui::Button::back, lang::t("Annuler", "Cancel")}};
             ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
             return;
         }
@@ -3024,17 +3132,17 @@ class Explorer final : public app::Concept
             list.push_opacity(in(8) * (1.0f - tween::clamp01(dim_.value * 2.0f)));
             if (zone_ == Zone::rail)
             {
-                const ui::Hint hints[] = {{ui::Button::confirm, "Ouvrir"},
-                                          {ui::Button::options, "Réseaux"},
-                                          {ui::Button::back, "Retour"}};
+                const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Ouvrir", "Open")},
+                                          {ui::Button::options, lang::t("Réseaux", "Networks")},
+                                          {ui::Button::back, lang::t("Retour", "Back")}};
                 ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
                 draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
             }
             else if (entries_.empty())
             {
-                const ui::Hint hints[] = {{ui::Button::options, "Nouveau dossier"},
-                                          {ui::Button::back, "Parent"},
-                                          {ui::Button::dpad, "Lieux"}};
+                const ui::Hint hints[] = {{ui::Button::options, lang::t("Nouveau dossier", "New folder")},
+                                          {ui::Button::back, lang::t("Parent", "Parent")},
+                                          {ui::Button::dpad, lang::t("Lieux", "Places")}};
                 ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
                 draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
             }
@@ -3042,10 +3150,10 @@ class Explorer final : public app::Concept
             {
                 const bool marking = bar_.target > 0.5f;
                 const ui::Hint hints[] = {
-                    {ui::Button::confirm, "Ouvrir"},
-                    {ui::Button::back, marking ? "Effacer" : "Parent"},
-                    {ui::Button::square, "Sélection"},
-                    {ui::Button::triangle, kSortHints[static_cast<int>(sort_)]},
+                    {ui::Button::confirm, lang::t("Ouvrir", "Open")},
+                    {ui::Button::back, marking ? lang::t("Effacer", "Clear") : lang::t("Parent", "Parent")},
+                    {ui::Button::square, lang::t("Sélection", "Select")},
+                    {ui::Button::triangle, sort_hint(static_cast<int>(sort_))},
                     {ui::Button::options, "Menu"},
                 };
                 ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
@@ -3057,29 +3165,29 @@ class Explorer final : public app::Concept
         case Layer::menu:
         case Layer::confirm:
         {
-            const ui::Hint hints[] = {{ui::Button::confirm, "Choisir"},
-                                      {ui::Button::back, "Annuler"}};
+            const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Choisir", "Choose")},
+                                      {ui::Button::back, lang::t("Annuler", "Cancel")}};
             ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
             break;
         }
         case Layer::details:
         {
-            const ui::Hint hints[] = {{ui::Button::back, "Fermer"}};
+            const ui::Hint hints[] = {{ui::Button::back, lang::t("Fermer", "Close")}};
             ui::draw_hints(list, fonts, style, hints, 1, kRight, true);
             break;
         }
         case Layer::picker:
         {
-            const ui::Hint hints[] = {{ui::Button::confirm, "Entrer"},
-                                      {ui::Button::triangle, "Parent"},
-                                      {ui::Button::square, "Choisir ici"},
-                                      {ui::Button::back, "Annuler"}};
+            const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Entrer", "Enter")},
+                                      {ui::Button::triangle, lang::t("Parent", "Parent")},
+                                      {ui::Button::square, lang::t("Choisir ici", "Choose here")},
+                                      {ui::Button::back, lang::t("Annuler", "Cancel")}};
             ui::draw_hints(list, fonts, style, hints, 4, kRight, true);
             break;
         }
         case Layer::progress:
         {
-            const ui::Hint hints[] = {{ui::Button::back, "Annuler"}};
+            const ui::Hint hints[] = {{ui::Button::back, lang::t("Annuler", "Cancel")}};
             ui::draw_hints(list, fonts, style, hints, 1, kRight, true);
             break;
         }
@@ -3087,28 +3195,28 @@ class Explorer final : public app::Concept
         {
             if (net_mode_ == NetworkMode::form)
             {
-                const ui::Hint hints[] = {{ui::Button::confirm, "Modifier"},
-                                           {ui::Button::square, "Enregistrer"},
-                                           {ui::Button::back, "Annuler"}};
+                const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Modifier", "Edit")},
+                                           {ui::Button::square, lang::t("Enregistrer", "Save")},
+                                           {ui::Button::back, lang::t("Annuler", "Cancel")}};
                 ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
             }
             else
             {
-                const ui::Hint hints[] = {{ui::Button::confirm, "Choisir"},
-                                           {ui::Button::triangle, "Modifier"},
-                                           {ui::Button::square, "Supprimer"},
-                                           {ui::Button::back, "Fermer"}};
+                const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Choisir", "Choose")},
+                                           {ui::Button::triangle, lang::t("Modifier", "Edit")},
+                                           {ui::Button::square, lang::t("Supprimer", "Delete")},
+                                           {ui::Button::back, lang::t("Fermer", "Close")}};
                 ui::draw_hints(list, fonts, style, hints, 4, kRight, true);
             }
             break;
         }
         case Layer::prompt:
         {
-            const ui::Hint hints[] = {{ui::Button::confirm, "Valider"},
-                                      {ui::Button::square, "Effacer"},
-                                      {ui::Button::triangle, "Espace"},
-                                      {ui::Button::l1, "Tout effacer"},
-                                      {ui::Button::back, "Annuler"}};
+            const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Valider", "Confirm")},
+                                      {ui::Button::square, lang::t("Effacer", "Clear")},
+                                      {ui::Button::triangle, lang::t("Espace", "Space")},
+                                      {ui::Button::l1, lang::t("Tout effacer", "Clear all")},
+                                      {ui::Button::back, lang::t("Annuler", "Cancel")}};
             ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
             break;
         }
@@ -3117,6 +3225,7 @@ class Explorer final : public app::Concept
 
     // ---- state ------------------------------------------------------------
     app::Context &context_;
+    app::ConceptInfo info_{};
     std::vector<fsx::Place> places_;
     int place_ = 0;
     std::string cwd_;

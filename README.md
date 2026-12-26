@@ -33,6 +33,10 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   Copie, déplacement, renommage, nouveau dossier et suppression fonctionnent
   entre la PS5 et le PC (FTP comme SMB) ; la copie directe entre deux serveurs
   réseau est refusée (passer par le stockage local).
+- **Langues** : interface en **français** (défaut) ou **anglais**. Dans la
+  liste, **Options → Passer en anglais** (ou **Switch to French**) change toute
+  l'interface, les messages d'erreur et le clavier à l'écran ; le choix est
+  enregistré dans les réglages de l'application.
 - **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).
 - **Déplacer** (renommage atomique sur le même volume, copie + suppression
   sinon).
@@ -65,7 +69,7 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 | Liste | Cercle | Effacer la sélection, sinon remonter d'un dossier |
 | Liste | Carré | Sélectionner / désélectionner la ligne ciblée |
 | Liste | Triangle | Changer le tri (Nom → Taille → Date → Type) |
-| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails, Réseaux) |
+| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails, Réseaux, Passer en anglais / Switch to French) |
 | Liste | L2 / R2 | Page précédente / suivante |
 | Liste | Gauche | Passer dans la colonne Emplacements |
 | Emplacements | Croix / Cercle / Droite | Ouvrir / revenir à la liste |
@@ -135,7 +139,7 @@ tools/explorer-preview.sh
 
 # Tests hôte (couche POSIX + écran complet câblé sur de vrais fichiers) :
 make test-unit GTEST_ARGS='--gtest_filter=Explorer*'
-# Suite complète : 514 tests, tous verts.
+# Suite complète : 515 tests, tous verts.
 
 # Build PS5 + FPKG FW 4.00 (définit PS5_CLANG/LLVM_CONFIG si besoin) :
 PS5_CLANG=clang LLVM_CONFIG=/usr/bin/llvm-config ./build-fpkg.sh

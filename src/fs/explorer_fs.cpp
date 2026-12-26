@@ -1,6 +1,7 @@
 // PS5 File Explorer - real POSIX filesystem layer and background operations.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fs/explorer_fs.hpp"
+#include "core/lang.hpp"
 #include "net/remote.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -401,7 +402,7 @@ bool copy_tracked(Worker &worker, const std::string &src, const std::string &dst
 {
     if (depth > 64)
     {
-        worker.fail("Arborescence trop profonde : " + src);
+        worker.fail(lang::t("Arborescence trop profonde : ", "Tree too deep: ") + src);
         return false;
     }
     if (remote::is_remote_uri(src) || remote::is_remote_uri(dst))
@@ -530,7 +531,7 @@ bool remove_network(Worker &worker, const std::string &path, int depth)
     std::string rel;
     if (!remote::parse_uri(path, config, rel))
     {
-        worker.fail("Connexion réseau introuvable : " + path);
+        worker.fail(lang::t("Connexion réseau introuvable : ", "Network connection not found: ") + path);
         return false;
     }
     remote::RemoteStat info;
@@ -581,7 +582,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
 {
     if (depth > 64)
     {
-        worker.fail("Arborescence trop profonde : " + src);
+        worker.fail(lang::t("Arborescence trop profonde : ", "Tree too deep: ") + src);
         return false;
     }
     if (worker.stopped())
@@ -597,7 +598,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
         std::string rel;
         if (!remote::parse_uri(src, config, rel))
         {
-            worker.fail("Connexion réseau introuvable : " + src);
+            worker.fail(lang::t("Connexion réseau introuvable : ", "Network connection not found: ") + src);
             return false;
         }
         remote::RemoteStat info;
@@ -626,7 +627,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
             };
             if (stat(src.c_str(), &target) != 0 || !S_ISREG(target.st_mode))
             {
-                worker.fail(src + " : lien symbolique non pris en charge vers le réseau");
+                worker.fail(src + lang::t(" : lien symbolique non pris en charge vers le réseau", " : symlink not supported over the network"));
                 return false;
             }
         }
@@ -648,7 +649,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
             std::string rel;
             if (!remote::parse_uri(dst, config, rel))
             {
-                worker.fail("Connexion réseau introuvable : " + dst);
+                worker.fail(lang::t("Connexion réseau introuvable : ", "Network connection not found: ") + dst);
                 return false;
             }
             if (!remote::make_dir(config, rel, error))
@@ -719,7 +720,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
 
     if (src_remote && dst_remote)
     {
-        worker.fail("Copie entre deux serveurs réseau non prise en charge");
+        worker.fail(lang::t("Copie entre deux serveurs réseau non prise en charge", "Copy between two network servers is not supported"));
         return false;
     }
 
@@ -729,7 +730,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
         std::string rel;
         if (!remote::parse_uri(src, config, rel))
         {
-            worker.fail("Connexion réseau introuvable : " + src);
+            worker.fail(lang::t("Connexion réseau introuvable : ", "Network connection not found: ") + src);
             return false;
         }
         std::unique_ptr<remote::Reader> reader = remote::open_read(config, rel, error);
@@ -803,7 +804,7 @@ bool copy_network(Worker &worker, const std::string &src, const std::string &dst
     std::string rel;
     if (!remote::parse_uri(dst, config, rel))
     {
-        worker.fail("Connexion réseau introuvable : " + dst);
+        worker.fail(lang::t("Connexion réseau introuvable : ", "Network connection not found: ") + dst);
         return false;
     }
     const int in = open(src.c_str(), O_RDONLY);
@@ -900,9 +901,28 @@ Kind classify(const std::string &name, bool dir)
 
 const char *kind_label(Kind kind)
 {
-    static const char *kLabels[kKinds] = {"Dossier", "Image", "Audio", "Vidéo", "Archive",
-                                          "Sauvegarde", "Texte", "Application", "Fichier"};
-    return kLabels[static_cast<int>(kind)];
+    switch (kind)
+    {
+    case Kind::folder:
+        return lang::t("Dossier", "Folder");
+    case Kind::image:
+        return lang::t("Image", "Image");
+    case Kind::music:
+        return lang::t("Audio", "Audio");
+    case Kind::video:
+        return lang::t("Vidéo", "Video");
+    case Kind::archive:
+        return lang::t("Archive", "Archive");
+    case Kind::save:
+        return lang::t("Sauvegarde", "Save");
+    case Kind::text:
+        return lang::t("Texte", "Text");
+    case Kind::app:
+        return lang::t("Application", "Application");
+    case Kind::other:
+    default:
+        return lang::t("Fichier", "File");
+    }
 }
 
 std::string normalize_path(const std::string &path)
@@ -1029,16 +1049,16 @@ std::vector<Place> discover_places()
 {
     std::vector<Place> places;
 #ifdef __PROSPERO__
-    add_place(places, "/data", "Stockage interne", false, true);
-    add_place(places, "/", "Racine PS5", false, true);
-    add_place(places, "/user", "Utilisateur", false, false);
-    add_place(places, "/user/home", "Sauvegardes utilisateur", false, false);
+    add_place(places, "/data", lang::t("Stockage interne", "Internal storage"), false, true);
+    add_place(places, "/", lang::t("Racine PS5", "PS5 root"), false, true);
+    add_place(places, "/user", lang::t("Utilisateur", "User"), false, false);
+    add_place(places, "/user/home", lang::t("Sauvegardes utilisateur", "User saves"), false, false);
     for (int i = 0; i < 8; ++i)
     {
         char path[32];
         char name[32];
         std::snprintf(path, sizeof(path), "/mnt/usb%d", i);
-        std::snprintf(name, sizeof(name), "Clé USB %d", i + 1);
+        std::snprintf(name, sizeof(name), lang::t("Clé USB %d", "USB drive %d"), i + 1);
         add_place(places, path, name, true, true);
     }
     for (int i = 0; i < 8; ++i)
@@ -1046,21 +1066,21 @@ std::vector<Place> discover_places()
         char path[32];
         char name[32];
         std::snprintf(path, sizeof(path), "/mnt/ext%d", i);
-        std::snprintf(name, sizeof(name), "Disque externe %d", i + 1);
+        std::snprintf(name, sizeof(name), lang::t("Disque externe %d", "External drive %d"), i + 1);
         add_place(places, path, name, true, true);
     }
-    add_place(places, "/download0", "Zone application", false, false);
-    add_place(places, "/app0", "Application", false, false);
+    add_place(places, "/download0", lang::t("Zone application", "Application zone"), false, false);
+    add_place(places, "/app0", lang::t("Application", "Application"), false, false);
 #else
     if (const char *root = std::getenv("PS5_EXPLORER_ROOT"))
     {
         if (root[0] != '\0')
-            add_place(places, normalize_path(root), "Dossier de test", false, true);
+            add_place(places, normalize_path(root), lang::t("Dossier de test", "Test folder"), false, true);
     }
     if (places.empty())
     {
         if (const char *home = std::getenv("HOME"))
-            add_place(places, normalize_path(home), "Dossier personnel", false, true);
+            add_place(places, normalize_path(home), lang::t("Dossier personnel", "Home folder"), false, true);
     }
     if (const char *roots = std::getenv("PS5_EXPLORER_ROOTS"))
     {
@@ -1175,7 +1195,7 @@ bool list_dir(const std::string &path, std::vector<Entry> &out, std::string &err
         std::string rel;
         if (!remote::parse_uri(clean, config, rel))
         {
-            error = "Connexion réseau introuvable";
+            error = lang::t("Connexion réseau introuvable", "Network connection not found");
             return false;
         }
         std::vector<remote::RemoteEntry> rows;
@@ -1200,7 +1220,7 @@ bool list_dir(const std::string &path, std::vector<Entry> &out, std::string &err
         DIR *dir = opendir(clean.c_str());
         if (dir == nullptr)
         {
-            error = "Impossible d'ouvrir le dossier : " + errno_text();
+            error = lang::t("Impossible d'ouvrir le dossier : ", "Cannot open folder: ") + errno_text();
             return false;
         }
         for (;;)
@@ -1261,7 +1281,7 @@ bool stat_entry(const std::string &path, Entry &out, std::string &error)
         std::string rel;
         if (!remote::parse_uri(clean, config, rel))
         {
-            error = "Connexion réseau introuvable";
+            error = lang::t("Connexion réseau introuvable", "Network connection not found");
             return false;
         }
         remote::RemoteStat info;
@@ -1324,13 +1344,13 @@ bool make_directory(const std::string &dir, const std::string &name, std::string
     error.clear();
     if (!valid_name(name))
     {
-        error = "Nom de dossier invalide";
+        error = lang::t("Nom de dossier invalide", "Invalid folder name");
         return false;
     }
     const std::string path = join_path(dir, name);
     if (exists(path))
     {
-        error = "Ce nom existe déjà";
+        error = lang::t("Ce nom existe déjà", "This name already exists");
         return false;
     }
     if (remote::is_remote_uri(path))
@@ -1339,12 +1359,12 @@ bool make_directory(const std::string &dir, const std::string &name, std::string
         std::string rel;
         if (!remote::parse_uri(path, config, rel))
         {
-            error = "Connexion réseau introuvable";
+            error = lang::t("Connexion réseau introuvable", "Network connection not found");
             return false;
         }
         if (!remote::make_dir(config, rel, error))
         {
-            error = "Création impossible : " + error;
+            error = lang::t("Création impossible : ", "Cannot create: ") + error;
             return false;
         }
         out_path = path;
@@ -1352,7 +1372,7 @@ bool make_directory(const std::string &dir, const std::string &name, std::string
     }
     if (mkdir(path.c_str(), 0755) != 0)
     {
-        error = "Création impossible : " + errno_text();
+        error = lang::t("Création impossible : ", "Cannot create: ") + errno_text();
         return false;
     }
     out_path = path;
@@ -1365,7 +1385,7 @@ bool rename_entry(const std::string &source, const std::string &new_name, std::s
     error.clear();
     if (!valid_name(new_name))
     {
-        error = "Nom invalide";
+        error = lang::t("Nom invalide", "Invalid name");
         return false;
     }
     const std::string clean = normalize_path(source);
@@ -1377,7 +1397,7 @@ bool rename_entry(const std::string &source, const std::string &new_name, std::s
     }
     if (exists(dst))
     {
-        error = "Ce nom existe déjà";
+        error = lang::t("Ce nom existe déjà", "This name already exists");
         return false;
     }
     if (remote::is_remote_uri(clean))
@@ -1389,12 +1409,12 @@ bool rename_entry(const std::string &source, const std::string &new_name, std::s
         if (!remote::parse_uri(clean, from_config, from_rel) ||
             !remote::parse_uri(dst, to_config, to_rel) || from_config.id != to_config.id)
         {
-            error = "Connexion réseau introuvable";
+            error = lang::t("Connexion réseau introuvable", "Network connection not found");
             return false;
         }
         if (!remote::rename_path(from_config, from_rel, to_rel, error))
         {
-            error = "Renommage impossible : " + error;
+            error = lang::t("Renommage impossible : ", "Cannot rename: ") + error;
             return false;
         }
         out_path = dst;
@@ -1402,7 +1422,7 @@ bool rename_entry(const std::string &source, const std::string &new_name, std::s
     }
     if (rename(clean.c_str(), dst.c_str()) != 0)
     {
-        error = "Renommage impossible : " + errno_text();
+        error = lang::t("Renommage impossible : ", "Cannot rename: ") + errno_text();
         return false;
     }
     out_path = dst;
@@ -1418,18 +1438,18 @@ std::string destination_problem(const std::vector<std::string> &sources, bool mo
                                 const std::string &dest_dir)
 {
     if (sources.empty())
-        return "Aucun élément sélectionné";
+        return lang::t("Aucun élément sélectionné", "No items selected");
     const std::string clean_dest = normalize_path(dest_dir);
     if (!path_is_dir(clean_dest))
-        return "Le dossier de destination n'existe plus";
+        return lang::t("Le dossier de destination n'existe plus", "Destination folder no longer exists");
     const bool dest_remote = remote::is_remote_uri(clean_dest);
     for (const std::string &source : sources)
     {
         const std::string clean = normalize_path(source);
         if (!exists(clean))
-            return "Un élément source n'existe plus";
+            return lang::t("Un élément source n'existe plus", "A source item no longer exists");
         if (is_inside(clean_dest, clean))
-            return "Un dossier ne peut pas être copié dans lui-même";
+            return lang::t("Un dossier ne peut pas être copié dans lui-même", "A folder cannot be copied into itself");
         if (remote::is_remote_uri(clean) && dest_remote)
         {
             remote::Config source_config;
@@ -1439,12 +1459,12 @@ std::string destination_problem(const std::vector<std::string> &sources, bool mo
             const bool parsed = remote::parse_uri(clean, source_config, source_rel) &&
                                 remote::parse_uri(clean_dest, dest_config, dest_rel);
             if (!parsed || source_config.protocol != dest_config.protocol || !move)
-                return "Copie entre deux serveurs réseau non prise en charge";
+                return lang::t("Copie entre deux serveurs réseau non prise en charge", "Copy between two network servers is not supported");
             if (source_config.id != dest_config.id)
-                return "Déplacement entre deux serveurs réseau non pris en charge";
+                return lang::t("Déplacement entre deux serveurs réseau non pris en charge", "Move between two network servers is not supported");
         }
         if (move && parent_path(clean) == clean_dest)
-            return "Les éléments sont déjà dans ce dossier";
+            return lang::t("Les éléments sont déjà dans ce dossier", "Items are already in this folder");
     }
     return {};
 }
@@ -1495,23 +1515,27 @@ bool Job::start(JobType type, std::vector<std::string> sources, const std::strin
         progress_.active = true;
         progress_.type = type;
         progress_.destination = dest_dir;
+        const std::size_t count = sources.size();
         if (type == JobType::move)
         {
-            progress_.title = sources.size() == 1 ? "Déplacement de 1 élément"
-                                                  : "Déplacement de " + std::to_string(sources.size()) +
-                                                        " éléments";
+            progress_.title =
+                count == 1 ? lang::t("Déplacement de 1 élément", "Moving 1 item")
+                           : lang::ts("Déplacement de ", "Moving ") + std::to_string(count) +
+                                 lang::t(" éléments", " items");
         }
         else if (type == JobType::copy)
         {
-            progress_.title = sources.size() == 1 ? "Copie de 1 élément"
-                                                  : "Copie de " + std::to_string(sources.size()) +
-                                                        " éléments";
+            progress_.title =
+                count == 1 ? lang::t("Copie de 1 élément", "Copying 1 item")
+                           : lang::ts("Copie de ", "Copying ") + std::to_string(count) +
+                                 lang::t(" éléments", " items");
         }
         else
         {
-            progress_.title = sources.size() == 1 ? "Suppression de 1 élément"
-                                                  : "Suppression de " + std::to_string(sources.size()) +
-                                                        " éléments";
+            progress_.title =
+                count == 1 ? lang::t("Suppression de 1 élément", "Deleting 1 item")
+                           : lang::ts("Suppression de ", "Deleting ") + std::to_string(count) +
+                                 lang::t(" éléments", " items");
         }
     }
     cancel_.store(false);
@@ -1532,7 +1556,7 @@ bool Job::start(JobType type, std::vector<std::string> sources, const std::strin
         progress_.done = true;
         progress_.active = false;
         progress_.failed = true;
-        progress_.error = "Impossible de démarrer le thread de copie";
+        progress_.error = lang::t("Impossible de démarrer le thread de copie", "Unable to start copy thread");
         return false;
     }
     worker_started_ = true;
@@ -1597,7 +1621,7 @@ void Job::run()
         {
             p.bytes_total = total.bytes;
             p.items_total = total.files + total.folders;
-            p.current = "Analyse...";
+            p.current = lang::t("Analyse...", "Scanning...");
         });
 
     if (type == JobType::remove)
@@ -1627,7 +1651,7 @@ void Job::run()
                 if (!remote::parse_uri(clean, config, rel) ||
                     !remote::stat(config, rel, info, error))
                 {
-                    worker.fail(clean + " : " + (error.empty() ? "introuvable" : error));
+                    worker.fail(clean + " : " + (error.empty() ? lang::t("introuvable", "not found") : error));
                     break;
                 }
                 is_dir = info.dir;
@@ -1658,7 +1682,7 @@ void Job::run()
                     if (!remote::parse_uri(clean, from_config, from_rel) ||
                         !remote::parse_uri(dst, to_config, to_rel))
                     {
-                        worker.fail(clean + " : connexion réseau introuvable");
+                        worker.fail(clean + lang::t(" : connexion réseau introuvable", " : network connection not found"));
                         break;
                     }
                     if (from_config.id == to_config.id)
@@ -1713,7 +1737,7 @@ void Job::run()
                 }
                 if (!remove_any_raw(clean, 0))
                 {
-                    worker.fail(clean + " : suppression de la source impossible");
+                    worker.fail(clean + lang::t(" : suppression de la source impossible", " : cannot delete source"));
                     remove_any_raw(dst, 0);
                     break;
                 }

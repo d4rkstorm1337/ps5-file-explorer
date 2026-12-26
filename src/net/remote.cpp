@@ -1,6 +1,7 @@
 // PS5 File Explorer - network share registry and protocol dispatch.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net/remote.hpp"
+#include "core/lang.hpp"
 #include "net/net_util.hpp"
 #include "net/remote_internal.hpp"
 #include <algorithm>
@@ -130,7 +131,8 @@ bool save_configs(std::string &error)
     std::FILE *file = std::fopen(path.c_str(), "w");
     if (file == nullptr)
     {
-        error = "Impossible d'enregistrer " + path + " : " + std::strerror(errno);
+        error = lang::t("Impossible d'enregistrer ", "Cannot save ") + path +
+                (lang::french() ? " : " : ": ") + std::strerror(errno);
         return false;
     }
     for (const Config &config : g_configs)
@@ -149,7 +151,7 @@ bool save_configs(std::string &error)
     }
     if (std::fclose(file) != 0)
     {
-        error = "Écriture impossible : " + std::string(std::strerror(errno));
+        error = lang::t("Écriture impossible : ", "Write failed: ") + std::string(std::strerror(errno));
         return false;
     }
     return true;
@@ -268,13 +270,13 @@ bool add_config(Config &config, std::string &error)
     error.clear();
     if (config.host.empty())
     {
-        error = "Adresse IP du PC manquante";
+        error = lang::t("Adresse IP du PC manquante", "PC IP address missing");
         return false;
     }
     std::uint32_t address = 0;
     if (!net::parse_ipv4(config.host, address))
     {
-        error = "Adresse IP invalide (ex. 192.168.1.10)";
+        error = lang::t("Adresse IP invalide (ex. 192.168.1.10)", "Invalid IP address (e.g. 192.168.1.10)");
         return false;
     }
     if (config.protocol == Protocol::ftp)
@@ -283,7 +285,7 @@ bool add_config(Config &config, std::string &error)
             config.port = 21;
         if (config.port > 65535)
         {
-            error = "Port invalide (1 à 65535)";
+            error = lang::t("Port invalide (1 à 65535)", "Invalid port (1–65535)");
             return false;
         }
         config.path = normalize_rel(config.path);
@@ -296,7 +298,7 @@ bool add_config(Config &config, std::string &error)
             config.share.pop_back();
         if (config.share.empty())
         {
-            error = "Nom du partage SMB manquant";
+            error = lang::t("Nom du partage SMB manquant", "SMB share name missing");
             return false;
         }
         config.port = default_port(Protocol::smb);
@@ -324,7 +326,7 @@ bool add_config(Config &config, std::string &error)
         }
         if (config.id.empty())
         {
-            error = "Trop de connexions enregistrées";
+            error = lang::t("Trop de connexions enregistrées", "Too many saved connections");
             return false;
         }
     }
@@ -333,7 +335,7 @@ bool add_config(Config &config, std::string &error)
         const Config *existing = find(config.id);
         if (existing != nullptr && existing->protocol != config.protocol)
         {
-            error = "Identifiant déjà utilisé par un autre protocole";
+            error = lang::t("Identifiant déjà utilisé par un autre protocole", "ID already used by another protocol");
             return false;
         }
     }
@@ -363,7 +365,7 @@ bool remove_config(const std::string &id, std::string &error)
                                    [&](const Config &config) { return config.id == id; });
     if (it == g_configs.end())
     {
-        error = "Connexion introuvable";
+        error = lang::t("Connexion introuvable", "Connection not found");
         return false;
     }
     g_configs.erase(it, g_configs.end());

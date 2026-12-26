@@ -26,6 +26,7 @@
 #include "platform/ps5/pad.hpp"
 #include "platform/ps5/system.hpp"
 #include "ui/fonts.hpp"
+#include "core/lang.hpp"
 #include "core/localization.hpp"
 #include "embedded_assets.hpp"
 
@@ -81,7 +82,7 @@ constexpr int kCaptureHeight = 270;
     // Keep the reason on screen for about 20 seconds, then stay silent.
     for (int i = 0; i < 8; ++i)
     {
-        hui::sys::notify("Explorateur: %s", message);
+        hui::sys::notify(hui::lang::t("Explorateur: %s", "Explorer: %s"), message);
         hui::sys::sleep_us(2500000);
     }
     hui::sys::park();
@@ -178,7 +179,7 @@ void probe_paths()
     std::fclose(out);
 }
 
-char g_space_status[200] = "helper: non lance";
+char g_space_status[200] = {};
 const char *g_space_net_detail = "";
 
 void set_space_status(const char *format, ...)
@@ -215,7 +216,7 @@ bool send_payload_to_elfldr(const char *path)
     std::FILE *file = std::fopen(path, "rb");
     if (file == nullptr)
     {
-        set_space_status("helper: relecture KO errno=%d", errno);
+        set_space_status(hui::lang::t("helper: relecture KO errno=%d", "helper: read failed errno=%d"), errno);
         return false;
     }
     static bool network_ready = false;
@@ -234,7 +235,7 @@ bool send_payload_to_elfldr(const char *path)
     const int sock = sceNetSocket("space_helper", 2, 1, 6);
     if (sock < 0)
     {
-        set_space_status("helper: socket KO (%s)", g_space_net_detail);
+        set_space_status(hui::lang::t("helper: socket KO (%s)", "helper: socket failed (%s)"), g_space_net_detail);
         std::fclose(file);
         return false;
     }
@@ -251,7 +252,7 @@ bool send_payload_to_elfldr(const char *path)
     bool ok = false;
     const int connect_result = configured ? sceNetConnect(sock, &endpoint, sizeof(endpoint)) : -999;
     if (connect_result < 0)
-        set_space_status("helper: connect 9021 KO (%d, %s)", connect_result,
+        set_space_status(hui::lang::t("helper: connect 9021 KO (%d, %s)", "helper: connect 9021 failed (%d, %s)"), connect_result,
                          g_space_net_detail);
     if (connect_result >= 0)
     {
@@ -283,7 +284,7 @@ bool send_payload_to_elfldr(const char *path)
     std::fclose(file);
     sceNetSocketClose(sock);
     if (connect_result >= 0)
-        set_space_status(ok ? "helper: envoye OK" : "helper: envoi KO");
+        set_space_status(ok ? hui::lang::t("helper: envoye OK", "helper: sent OK") : hui::lang::t("helper: envoi KO", "helper: send failed"));
     return ok;
 }
 
@@ -293,10 +294,10 @@ bool send_payload_to_elfldr(const char *path)
 void launch_space_helper()
 {
     using namespace embedded_assets;
-    set_space_status("helper: demarrage");
+    set_space_status(hui::lang::t("helper: demarrage", "helper: starting"));
     if (kSpaceHelperElfSize == 0)
     {
-        set_space_status("helper: taille 0 (non embarque)");
+        set_space_status(hui::lang::t("helper: taille 0 (non embarque)", "helper: size 0 (not embedded)"));
         return;
     }
     std::vector<unsigned char> decoded(kSpaceHelperElfSize);
@@ -327,7 +328,7 @@ void launch_space_helper()
     if (helper_path == nullptr)
     {
         const int error = errno;
-        set_space_status("helper: ecriture KO errno=%d (%s)", error, kCandidates[0]);
+        set_space_status(hui::lang::t("helper: ecriture KO errno=%d (%s)", "helper: write failed errno=%d (%s)"), error, kCandidates[0]);
         return;
     }
     hui::sys::log("[EXPLORER] helper ecrit dans %s", helper_path);
@@ -375,7 +376,7 @@ bool load_font(hui::gfx::Renderer &renderer, const char *name, hui::gfx::Font *f
         if (blob.data == nullptr)
         {
             hui::sys::log("[HUI] font %s read failed errno=%d (%s)", name, error, path.c_str());
-            std::snprintf(g_font_error, sizeof(g_font_error), "police %s: lecture KO errno=%d",
+            std::snprintf(g_font_error, sizeof(g_font_error), hui::lang::t("police %s: lecture KO errno=%d", "font %s: read failed errno=%d"),
                           name, error);
             return false;
         }
@@ -386,7 +387,7 @@ bool load_font(hui::gfx::Renderer &renderer, const char *name, hui::gfx::Font *f
     if (!font->load(data))
     {
         hui::sys::log("[HUI] font %s parse failed: %s", name, font->error().c_str());
-        std::snprintf(g_font_error, sizeof(g_font_error), "police %s: parse KO: %s", name,
+        std::snprintf(g_font_error, sizeof(g_font_error), hui::lang::t("police %s: parse KO: %s", "font %s: parse failed: %s"), name,
                       font->error().c_str());
         return false;
     }
@@ -453,6 +454,8 @@ int main()
 {
     const auto launch_started = hui::sys::monotonic_us();
     using namespace hui;
+    std::snprintf(g_space_status, sizeof(g_space_status), "%s",
+                  hui::lang::t("helper: non lance", "helper: not launched"));
     sys::log("[HUI] entry");
     probe_paths();
     // The file explorer needs the whole filesystem: ask the resident Lapy
@@ -475,7 +478,7 @@ int main()
     if (!open_display(display, &resolution))
     {
         sys::log("[HUI] fatal: display open failed");
-        park_with("ecran: init affichage EGL KO (voir app.log)");
+        park_with(hui::lang::t("ecran: init affichage EGL KO (voir app.log)", "screen: EGL display init failed (see app.log)"));
     }
 
     gfx::Renderer renderer;
@@ -496,7 +499,7 @@ int main()
     if (!renderer.init())
     {
         sys::log("[HUI] fatal: renderer init failed");
-        park_with("ecran: init rendu OpenGL KO (voir app.log)");
+        park_with(hui::lang::t("ecran: init rendu OpenGL KO (voir app.log)", "screen: OpenGL renderer init failed (see app.log)"));
     }
     if (!load_font(renderer, "inter-regular.huifont", &regular, &fonts.regular))
         park_with(g_font_error);
@@ -753,7 +756,7 @@ int main()
             sys::log("[HUI] fatal: swap failed frame=%llu error=%s",
                      static_cast<unsigned long long>(frames),
                      ps5::egl_error_name(display.last_error()));
-            park_with("ecran: swap EGL KO (voir app.log)");
+            park_with(hui::lang::t("ecran: swap EGL KO (voir app.log)", "screen: EGL swap failed (see app.log)"));
         }
         ++frames;
         if (frames == 300)
@@ -777,13 +780,13 @@ int main()
             sys::log("[EXPLORER] space check parsed=%d file=%d", parsed ? 1 : 0,
                      file_present ? 1 : 0);
             if (parsed)
-                set_space_status("espace: valeurs OK");
+                set_space_status(hui::lang::t("espace: valeurs OK", "space: values OK"));
             else
             {
                 char previous[200];
                 std::snprintf(previous, sizeof(previous), "%s", g_space_status);
                 set_space_status("%s / %s", previous,
-                                 file_present ? "fichier present, parse KO" : "fichier absent");
+                                 file_present ? hui::lang::t("fichier present, parse KO", "file present, parse failed") : hui::lang::t("fichier absent", "file missing"));
             }
         }
         const std::int64_t presented = sys::monotonic_us();

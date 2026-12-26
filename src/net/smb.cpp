@@ -1,6 +1,7 @@
 // PS5 File Explorer - Samba (SMB2/3) client backed by libsmb2.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net/net_util.hpp"
+#include "core/lang.hpp"
 #include "net/remote_internal.hpp"
 #include <memory>
 #include <string>
@@ -20,6 +21,11 @@ namespace hui::remote::detail
 {
 namespace
 {
+const char *smb_prefix()
+{
+    return lang::t("SMB : ", "SMB: ");
+}
+
 struct SmbSession
 {
     smb2_context *ctx = nullptr;
@@ -96,7 +102,7 @@ SmbSession *smb_get(const Config &config, std::string &error)
     session->ctx = smb2_init_context();
     if (session->ctx == nullptr)
     {
-        error = "SMB : impossible d'initialiser le client";
+        error = lang::t("SMB : impossible d'initialiser le client", "SMB: cannot initialize client");
         return nullptr;
     }
     smb2_set_security_mode(session->ctx, SMB2_NEGOTIATE_SIGNING_ENABLED);
@@ -158,7 +164,7 @@ class SmbReader final : public Reader
                                   static_cast<uint32_t>(request), offset_);
         if (rc < 0)
         {
-            error_ = "SMB : " + smb_error(session_->ctx, rc);
+            error_ = smb_prefix() + smb_error(session_->ctx, rc);
             session_->broken = true;
             handle_ = nullptr;
             return -1;
@@ -207,14 +213,14 @@ class SmbWriter final : public Writer
             const int rc = smb2_pwrite(session_->ctx, handle_, cursor, chunk, offset_);
             if (rc < 0)
             {
-                error_ = "SMB : " + smb_error(session_->ctx, rc);
+                error_ = smb_prefix() + smb_error(session_->ctx, rc);
                 session_->broken = true;
                 handle_ = nullptr;
                 return false;
             }
             if (rc == 0)
             {
-                error_ = "SMB : écriture incomplète";
+                error_ = lang::t("SMB : écriture incomplète", "SMB: incomplete write");
                 session_->broken = true;
                 handle_ = nullptr;
                 return false;
@@ -233,7 +239,7 @@ class SmbWriter final : public Writer
         handle_ = nullptr;
         if (rc != 0)
         {
-            error_ = "SMB : " + smb_error(session_->ctx, rc);
+            error_ = smb_prefix() + smb_error(session_->ctx, rc);
             return false;
         }
         return true;
@@ -268,7 +274,7 @@ bool smb_list(const Config &config, const std::string &rel, std::vector<RemoteEn
     smb2dir *dir = smb2_opendir(session->ctx, path.c_str());
     if (dir == nullptr)
     {
-        error = "SMB : " + smb_error(session->ctx, -1);
+        error = smb_prefix() + smb_error(session->ctx, -1);
         return false;
     }
     for (;;)
@@ -310,7 +316,7 @@ bool smb_stat(const Config &config, const std::string &rel, RemoteStat &out, std
     const int rc = smb2_stat(session->ctx, path.c_str(), &st);
     if (rc != 0)
     {
-        error = "SMB : " + smb_error(session->ctx, rc);
+        error = smb_prefix() + smb_error(session->ctx, rc);
         return false;
     }
     out.dir = st.smb2_type == SMB2_TYPE_DIRECTORY;
@@ -324,7 +330,7 @@ bool smb_make_dir(const Config &config, const std::string &rel, std::string &err
     const std::string path = smb_path(rel);
     if (path.empty())
     {
-        error = "SMB : nom de dossier invalide";
+        error = lang::t("SMB : nom de dossier invalide", "SMB: invalid folder name");
         return false;
     }
     SmbSession *session = smb_get(config, error);
@@ -333,7 +339,7 @@ bool smb_make_dir(const Config &config, const std::string &rel, std::string &err
     const int rc = smb2_mkdir(session->ctx, path.c_str());
     if (rc != 0)
     {
-        error = "SMB : " + smb_error(session->ctx, rc);
+        error = smb_prefix() + smb_error(session->ctx, rc);
         return false;
     }
     return true;
@@ -344,7 +350,7 @@ bool smb_remove_file(const Config &config, const std::string &rel, std::string &
     const std::string path = smb_path(rel);
     if (path.empty())
     {
-        error = "SMB : fichier invalide";
+        error = lang::t("SMB : fichier invalide", "SMB: invalid file");
         return false;
     }
     SmbSession *session = smb_get(config, error);
@@ -353,7 +359,7 @@ bool smb_remove_file(const Config &config, const std::string &rel, std::string &
     const int rc = smb2_unlink(session->ctx, path.c_str());
     if (rc != 0)
     {
-        error = "SMB : " + smb_error(session->ctx, rc);
+        error = smb_prefix() + smb_error(session->ctx, rc);
         return false;
     }
     return true;
@@ -364,7 +370,7 @@ bool smb_remove_dir(const Config &config, const std::string &rel, std::string &e
     const std::string path = smb_path(rel);
     if (path.empty())
     {
-        error = "SMB : dossier invalide";
+        error = lang::t("SMB : dossier invalide", "SMB: invalid folder");
         return false;
     }
     SmbSession *session = smb_get(config, error);
@@ -373,7 +379,7 @@ bool smb_remove_dir(const Config &config, const std::string &rel, std::string &e
     const int rc = smb2_rmdir(session->ctx, path.c_str());
     if (rc != 0)
     {
-        error = "SMB : " + smb_error(session->ctx, rc);
+        error = smb_prefix() + smb_error(session->ctx, rc);
         return false;
     }
     return true;
@@ -386,7 +392,7 @@ bool smb_rename(const Config &config, const std::string &from_rel, const std::st
     const std::string to = smb_path(to_rel);
     if (from.empty() || to.empty())
     {
-        error = "SMB : renommage invalide";
+        error = lang::t("SMB : renommage invalide", "SMB: invalid rename");
         return false;
     }
     SmbSession *session = smb_get(config, error);
@@ -395,7 +401,7 @@ bool smb_rename(const Config &config, const std::string &from_rel, const std::st
     const int rc = smb2_rename(session->ctx, from.c_str(), to.c_str());
     if (rc != 0)
     {
-        error = "SMB : " + smb_error(session->ctx, rc);
+        error = smb_prefix() + smb_error(session->ctx, rc);
         return false;
     }
     return true;
@@ -407,7 +413,7 @@ std::unique_ptr<Reader> smb_open_read(const Config &config, const std::string &r
     const std::string path = smb_path(rel);
     if (path.empty())
     {
-        error = "SMB : fichier invalide";
+        error = lang::t("SMB : fichier invalide", "SMB: invalid file");
         return nullptr;
     }
     SmbSession *session = smb_get(config, error);
@@ -416,7 +422,7 @@ std::unique_ptr<Reader> smb_open_read(const Config &config, const std::string &r
     smb2fh *handle = smb2_open(session->ctx, path.c_str(), O_RDONLY);
     if (handle == nullptr)
     {
-        error = "SMB : " + smb_error(session->ctx, -1);
+        error = smb_prefix() + smb_error(session->ctx, -1);
         return nullptr;
     }
     return std::make_unique<SmbReader>(session, handle);
@@ -428,7 +434,7 @@ std::unique_ptr<Writer> smb_open_write(const Config &config, const std::string &
     const std::string path = smb_path(rel);
     if (path.empty())
     {
-        error = "SMB : fichier invalide";
+        error = lang::t("SMB : fichier invalide", "SMB: invalid file");
         return nullptr;
     }
     SmbSession *session = smb_get(config, error);
@@ -437,7 +443,7 @@ std::unique_ptr<Writer> smb_open_write(const Config &config, const std::string &
     smb2fh *handle = smb2_open(session->ctx, path.c_str(), O_WRONLY | O_CREAT | O_TRUNC);
     if (handle == nullptr)
     {
-        error = "SMB : " + smb_error(session->ctx, -1);
+        error = smb_prefix() + smb_error(session->ctx, -1);
         return nullptr;
     }
     return std::make_unique<SmbWriter>(session, handle);
@@ -450,7 +456,7 @@ namespace
 {
 bool unavailable(std::string &error)
 {
-    error = "SMB : disponible uniquement sur PS5";
+    error = lang::t("SMB : disponible uniquement sur PS5", "SMB: available on PS5 only");
     return false;
 }
 } // namespace

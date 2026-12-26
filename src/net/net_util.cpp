@@ -1,6 +1,7 @@
 // PS5 File Explorer - LAN networking helpers.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net/net_util.hpp"
+#include "core/lang.hpp"
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
@@ -29,7 +30,7 @@ bool g_net_ready = false;
 
 std::string socket_error(const char *prefix)
 {
-    return std::string(prefix) + " : " + std::strerror(errno);
+    return std::string(prefix) + (lang::french() ? " : " : ": ") + std::strerror(errno);
 }
 } // namespace
 
@@ -78,12 +79,12 @@ int connect_tcp(const std::string &host, int port, int timeout_seconds, std::str
     std::uint32_t address = 0;
     if (!parse_ipv4(host, address))
     {
-        error = "Adresse IP invalide : " + host;
+        error = lang::ts("Adresse IP invalide : ", "Invalid IP address: ") + host;
         return -1;
     }
     if (port <= 0 || port > 65535)
     {
-        error = "Port invalide";
+        error = lang::t("Port invalide", "Invalid port");
         return -1;
     }
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -109,7 +110,7 @@ int connect_tcp(const std::string &host, int port, int timeout_seconds, std::str
                            sizeof(endpoint));
     if (result != 0 && errno != EINPROGRESS)
     {
-        error = socket_error("connexion");
+        error = socket_error(lang::t("connexion", "connection"));
         ::close(fd);
         return -1;
     }
@@ -128,7 +129,8 @@ int connect_tcp(const std::string &host, int port, int timeout_seconds, std::str
         } while (ready < 0 && errno == EINTR);
         if (ready <= 0)
         {
-            error = ready == 0 ? "délai de connexion dépassé" : socket_error("connexion");
+            error = ready == 0 ? lang::t("délai de connexion dépassé", "connection timed out")
+                               : socket_error(lang::t("connexion", "connection"));
             ::close(fd);
             return -1;
         }
@@ -136,7 +138,7 @@ int connect_tcp(const std::string &host, int port, int timeout_seconds, std::str
         socklen_t length = sizeof(pending);
         if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &pending, &length) != 0 || pending != 0)
         {
-            error = pending != 0 ? std::strerror(pending) : socket_error("connexion");
+            error = pending != 0 ? std::strerror(pending) : socket_error(lang::t("connexion", "connection"));
             ::close(fd);
             return -1;
         }
@@ -157,12 +159,12 @@ bool send_all(int fd, const void *data, std::size_t size, std::string &error)
         {
             if (errno == EINTR)
                 continue;
-            error = socket_error("envoi");
+            error = socket_error(lang::t("envoi", "send"));
             return false;
         }
         if (sent == 0)
         {
-            error = "connexion fermée";
+            error = lang::t("connexion fermée", "connection closed");
             return false;
         }
         cursor += sent;
@@ -180,7 +182,7 @@ long recv_some(int fd, void *buffer, std::size_t size, std::string &error)
         {
             if (errno == EINTR)
                 continue;
-            error = socket_error("réception");
+            error = socket_error(lang::t("réception", "receive"));
             return -1;
         }
         return static_cast<long>(got);
