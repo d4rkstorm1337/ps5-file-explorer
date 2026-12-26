@@ -11,6 +11,9 @@
 #include <functional>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#ifdef __PROSPERO__
+#include <sys/mount.h>
+#endif
 #include <sys/types.h>
 #include <utime.h>
 #include <unistd.h>
@@ -597,9 +600,21 @@ std::vector<Place> discover_places()
 SpaceInfo space_info(const std::string &path)
 {
     SpaceInfo info;
-#ifndef __PROSPERO__
-    // statvfs crashes the native app on firmware 4.xx, so the PS5 build keeps
-    // the gauge unavailable instead of risking the whole title.
+#ifdef __PROSPERO__
+    // libSceLibcInternal's statvfs wrapper crashes on firmware 4.xx; the
+    // direct BSD statfs syscall from libkernel_sys is the stable path.
+    struct statfs st
+    {
+    };
+    if (statfs(path.c_str(), &st) != 0)
+        return info;
+    const std::uint64_t block = st.f_bsize > 0 ? static_cast<std::uint64_t>(st.f_bsize) : 4096;
+    const std::uint64_t total = static_cast<std::uint64_t>(st.f_blocks) * block;
+    const std::int64_t available = st.f_bavail > 0 ? st.f_bavail : st.f_bfree;
+    info.total = total;
+    info.free = (available > 0 ? static_cast<std::uint64_t>(available) : 0) * block;
+    info.ok = total > 0;
+#else
     struct statvfs st
     {
     };
@@ -608,8 +623,6 @@ SpaceInfo space_info(const std::string &path)
     info.total = static_cast<std::uint64_t>(st.f_blocks) * static_cast<std::uint64_t>(st.f_frsize);
     info.free = static_cast<std::uint64_t>(st.f_bavail) * static_cast<std::uint64_t>(st.f_frsize);
     info.ok = true;
-#else
-    (void)path;
 #endif
     return info;
 }
