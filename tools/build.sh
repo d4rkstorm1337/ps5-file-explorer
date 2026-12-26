@@ -119,9 +119,6 @@ fonts = [
     ("InterSemibold", "assets/fonts/inter-semibold.huifont"),
     ("Montserrat", "assets/fonts/montserrat-medium.huifont"),
     ("Mono", "assets/fonts/dejavu-sans-mono.huifont"),
-    ("Pixel", "assets/fonts/press-start-2p.huifont"),
-    ("Hand", "assets/fonts/patrick-hand.huifont"),
-    ("Serif", "assets/fonts/dejavu-serif.huifont"),
 ]
 lines = ["// Generated at build time: embedded fonts and Lapy helper fallback.",
          "#pragma once", "#include <cstddef>", "namespace embedded_assets {"]

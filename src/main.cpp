@@ -133,12 +133,10 @@ EmbeddedBlob embedded_font(const char *name)
         return {kFontMontserrat, kFontMontserratSize};
     if (std::strcmp(name, "dejavu-sans-mono.huifont") == 0)
         return {kFontMono, kFontMonoSize};
-    if (std::strcmp(name, "press-start-2p.huifont") == 0)
-        return {kFontPixel, kFontPixelSize};
-    if (std::strcmp(name, "patrick-hand.huifont") == 0)
-        return {kFontHand, kFontHandSize};
-    if (std::strcmp(name, "dejavu-serif.huifont") == 0)
-        return {kFontSerif, kFontSerifSize};
+    if (std::strcmp(name, "press-start-2p.huifont") == 0 ||
+        std::strcmp(name, "patrick-hand.huifont") == 0 ||
+        std::strcmp(name, "dejavu-serif.huifont") == 0)
+        return {kFontInterRegular, kFontInterRegularSize};
     return {};
 }
 
