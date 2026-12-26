@@ -24,6 +24,15 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   elfldr la jauge reste sur « Espace inconnu ».
 - **Sélection multiple** avec Carré, barre de sélection (nombre + taille des
   fichiers), menu contextuel.
+- **Réseau (PC)** : clients **FTP** (passif, MLSD avec repli LIST) et
+  **Samba/SMB2-3** (libsmb2 embarqué, chiffrement/AES/MD4/MD5/SHA/NTLM intégrés,
+  sans OpenSSL) accessibles par **Options → Réseaux** ou Options depuis la
+  colonne Emplacements. Connexions enregistrées dans
+  `/download0/hui/network.ini` (identifiants en clair sur la console) et
+  ajoutées aux Emplacements. Adresse IP numérique requise (pas de DNS).
+  Copie, déplacement, renommage, nouveau dossier et suppression fonctionnent
+  entre la PS5 et le PC (FTP comme SMB) ; la copie directe entre deux serveurs
+  réseau est refusée (passer par le stockage local).
 - **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).
 - **Déplacer** (renommage atomique sur le même volume, copie + suppression
   sinon).
@@ -56,10 +65,13 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 | Liste | Cercle | Effacer la sélection, sinon remonter d'un dossier |
 | Liste | Carré | Sélectionner / désélectionner la ligne ciblée |
 | Liste | Triangle | Changer le tri (Nom → Taille → Date → Type) |
-| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails) |
+| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails, Réseaux) |
 | Liste | L2 / R2 | Page précédente / suivante |
 | Liste | Gauche | Passer dans la colonne Emplacements |
 | Emplacements | Croix / Cercle / Droite | Ouvrir / revenir à la liste |
+| Emplacements | Options | Ouvrir les connexions réseau (FTP / SMB) |
+| Connexions réseau | Croix / Triangle / Carré / Cercle | Choisir ou créer / Modifier / Supprimer / Fermer |
+| Formulaire réseau | Croix / Carré / Cercle | Modifier le champ / Enregistrer et se connecter / Annuler |
 | Sélecteur de destination | Croix | Entrer dans le dossier ciblé |
 | Sélecteur de destination | Triangle | Dossier parent |
 | Sélecteur de destination | Carré | Choisir ce dossier comme destination |
@@ -123,7 +135,7 @@ tools/explorer-preview.sh
 
 # Tests hôte (couche POSIX + écran complet câblé sur de vrais fichiers) :
 make test-unit GTEST_ARGS='--gtest_filter=Explorer*'
-# Suite complète : 510 tests, tous verts.
+# Suite complète : 514 tests, tous verts.
 
 # Build PS5 + FPKG FW 4.00 (définit PS5_CLANG/LLVM_CONFIG si besoin) :
 PS5_CLANG=clang LLVM_CONFIG=/usr/bin/llvm-config ./build-fpkg.sh

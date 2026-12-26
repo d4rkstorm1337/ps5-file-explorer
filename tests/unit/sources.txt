@@ -22,6 +22,7 @@ src/core/text_edit.cpp
 src/core/version.cpp
 src/demo/catalog.cpp
 src/fs/*.cpp
+src/net/*.cpp
 src/gfx/artwork_cache.cpp
 src/gfx/draw_list.cpp
 src/gfx/effects.cpp

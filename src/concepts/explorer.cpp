@@ -3,6 +3,7 @@
 #include "concepts/concepts.hpp"
 #include "core/tween.hpp"
 #include "fs/explorer_fs.hpp"
+#include "net/remote.hpp"
 #include "ui/components/input_prompt.hpp"
 #include "ui/glyphs.hpp"
 #include "ui/motion.hpp"
@@ -130,8 +131,9 @@ enum class Layer : std::uint8_t
     prompt,
     confirm,
     details,
+    network,
 };
-constexpr int kLayers = 7;
+constexpr int kLayers = 8;
 
 enum MenuItem : int
 {
@@ -142,15 +144,24 @@ enum MenuItem : int
     kNewFolder,
     kDelete,
     kDetails,
+    kNetwork,
     kMenuItems,
 };
 constexpr const char *kMenuLabels[kMenuItems] = {
-    "Ouvrir", "Copier", "Déplacer", "Renommer", "Nouveau dossier", "Supprimer", "Détails"};
+    "Ouvrir", "Copier", "Déplacer", "Renommer", "Nouveau dossier",
+    "Supprimer", "Détails", "Réseaux"};
 
 enum class PromptKind : std::uint8_t
 {
     rename,
     new_folder,
+    network_field,
+};
+
+enum class NetworkMode : std::uint8_t
+{
+    list,
+    form,
 };
 
 struct Target
@@ -489,6 +500,12 @@ class Explorer final : public app::Concept
         case Layer::details:
             update_details(input, feedback);
             break;
+        case Layer::network:
+            if (prompt_.is_open())
+                update_prompt(input, feedback);
+            else
+                update_network(input, feedback);
+            break;
         }
         advance(dt);
     }
@@ -534,6 +551,8 @@ class Explorer final : public app::Concept
                 draw_confirm(overlay, frame.glass_texture);
             if (fx_[static_cast<int>(Layer::details)].value > 0.01f)
                 draw_details(overlay, frame.glass_texture);
+            if (fx_[static_cast<int>(Layer::network)].value > 0.01f)
+                draw_network(overlay, frame.glass_texture);
         }
         if (prompt_.visible())
         {
@@ -974,7 +993,8 @@ class Explorer final : public app::Concept
         }
         const std::string parent = fsx::parent_path(cwd_);
         const int here = current_place();
-        if (here >= 0 && !fsx::is_inside(parent, places_[static_cast<std::size_t>(here)].path))
+        if (parent == cwd_ ||
+            (here >= 0 && !fsx::is_inside(parent, places_[static_cast<std::size_t>(here)].path)))
         {
             refuse(feedback, -1.0f, 0.0f);
             return;
@@ -1038,7 +1058,11 @@ class Explorer final : public app::Concept
         {
             cycle_sort(feedback);
         }
-        else if (input.is_pressed(Action::west) || input.is_pressed(Action::menu))
+        else if (input.is_pressed(Action::menu))
+        {
+            open_network(feedback);
+        }
+        else if (input.is_pressed(Action::west))
         {
             deny(feedback);
         }
@@ -1073,6 +1097,8 @@ class Explorer final : public app::Concept
 
     bool menu_enabled(int item) const
     {
+        if (item == kNetwork)
+            return true;
         if (menu_targets_.empty())
             return item == kNewFolder;
         if (menu_targets_.size() > 1)
@@ -1177,6 +1203,10 @@ class Explorer final : public app::Concept
                     if (fsx::stat_entry(menu_targets_[0].path, entry, error))
                         open_details(entry, feedback);
                 }
+                break;
+            case kNetwork:
+                layer_ = Layer::none;
+                open_network(feedback);
                 break;
             default:
                 break;
@@ -1490,6 +1520,11 @@ class Explorer final : public app::Concept
     {
         prompt_kind_ = kind;
         prompt_target_ = target_path;
+        prompt_return_ = Layer::none;
+        prompt_.style.password = false;
+        prompt_.style.allow_empty = false;
+        prompt_.style.max_length = 180;
+        prompt_.style.empty_error = "Saisissez un nom";
         if (kind == PromptKind::rename)
         {
             prompt_.set_title("Renommer");
@@ -1521,12 +1556,27 @@ class Explorer final : public app::Concept
         const ui::Event event = prompt_.handle(input, feedback);
         if (event == ui::Event::cancelled)
         {
-            layer_ = Layer::none;
+            layer_ = prompt_return_;
+            prompt_return_ = Layer::none;
             return;
         }
         if (event != ui::Event::activated)
             return;
         const std::string wanted = prompt_.text();
+        if (prompt_kind_ == PromptKind::network_field)
+        {
+            if (!net_field_set(net_edit_field_, wanted))
+            {
+                prompt_.field.set_error("Port invalide (1 à 65535)");
+                prompt_.open(feedback, wanted);
+                layer_ = prompt_return_;
+                return;
+            }
+            layer_ = prompt_return_;
+            prompt_return_ = Layer::none;
+            feedback.play(audio::Cue::select);
+            return;
+        }
         std::string out;
         std::string error;
         char text[300];
@@ -1570,7 +1620,483 @@ class Explorer final : public app::Concept
         }
     }
 
-    // ---- animation --------------------------------------------------------
+        // ---- network connections (FTP / Samba) --------------------------------
+    int net_item_count() const
+    {
+        return 2 + static_cast<int>(remote::configs().size());
+    }
+
+    int net_field_count() const
+    {
+        return 6;
+    }
+
+    const char *net_field_label(int index) const
+    {
+        const bool ftp = net_draft_.protocol == remote::Protocol::ftp;
+        switch (index)
+        {
+        case 0:
+            return "Nom";
+        case 1:
+            return "Adresse IP du PC";
+        case 2:
+            return ftp ? "Port" : "Partage";
+        case 3:
+            return "Utilisateur";
+        case 4:
+            return "Mot de passe";
+        case 5:
+            return ftp ? "Répertoire initial" : "Domaine";
+        default:
+            return "";
+        }
+    }
+
+    const char *net_field_hint(int index) const
+    {
+        const bool ftp = net_draft_.protocol == remote::Protocol::ftp;
+        switch (index)
+        {
+        case 0:
+            return "ex. PC de salon";
+        case 1:
+            return "ex. 192.168.1.10";
+        case 2:
+            return ftp ? "21" : "ex. Users";
+        case 3:
+            return ftp ? "anonymous" : "nom du compte Windows";
+        case 4:
+            return "optionnel";
+        case 5:
+            return ftp ? "/" : "optionnel";
+        default:
+            return "";
+        }
+    }
+
+    std::string net_field_value(int index) const
+    {
+        const bool ftp = net_draft_.protocol == remote::Protocol::ftp;
+        switch (index)
+        {
+        case 0:
+            return net_draft_.name;
+        case 1:
+            return net_draft_.host;
+        case 2:
+            return ftp ? std::to_string(net_draft_.port > 0 ? net_draft_.port : 21)
+                       : net_draft_.share;
+        case 3:
+            return net_draft_.user;
+        case 4:
+            return net_draft_.password;
+        case 5:
+            return ftp ? net_draft_.path : net_draft_.domain;
+        default:
+            return {};
+        }
+    }
+
+    bool net_field_set(int index, const std::string &value)
+    {
+        const bool ftp = net_draft_.protocol == remote::Protocol::ftp;
+        switch (index)
+        {
+        case 0:
+            net_draft_.name = value;
+            return true;
+        case 1:
+            net_draft_.host = value;
+            return true;
+        case 2:
+            if (!ftp)
+            {
+                net_draft_.share = value;
+                return true;
+            }
+            if (value.empty())
+            {
+                net_draft_.port = 21;
+                return true;
+            }
+            {
+                int port = 0;
+                for (char c : value)
+                {
+                    if (c < '0' || c > '9')
+                        return false;
+                    port = port * 10 + (c - '0');
+                    if (port > 65535)
+                        return false;
+                }
+                if (port < 1)
+                    return false;
+                net_draft_.port = port;
+            }
+            return true;
+        case 3:
+            net_draft_.user = value;
+            return true;
+        case 4:
+            net_draft_.password = value;
+            return true;
+        case 5:
+            if (ftp)
+                net_draft_.path = value.empty() ? "/" : value;
+            else
+                net_draft_.domain = value;
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    void open_network(app::Feedback &feedback)
+    {
+        remote::reload();
+        net_mode_ = NetworkMode::list;
+        net_focus_ = 0;
+        layer_ = Layer::network;
+        feedback.play(audio::Cue::modal_open);
+    }
+
+    void open_network_form(remote::Protocol protocol, const remote::Config *existing,
+                           app::Feedback &feedback)
+    {
+        if (existing != nullptr)
+            net_draft_ = *existing;
+        else
+        {
+            net_draft_ = {};
+            net_draft_.protocol = protocol;
+            net_draft_.port = remote::default_port(protocol);
+            net_draft_.path = "/";
+        }
+        net_mode_ = NetworkMode::form;
+        net_form_focus_ = 0;
+        feedback.play(audio::Cue::select);
+    }
+
+    void start_network_field(int index, app::Feedback &feedback)
+    {
+        net_edit_field_ = index;
+        prompt_.style.password = index == 4;
+        prompt_.style.allow_empty = true;
+        prompt_.style.max_length = 180;
+        prompt_.style.empty_error = "Champ requis";
+        prompt_.field.set_error("");
+        const std::string protocol =
+            net_draft_.protocol == remote::Protocol::ftp ? "FTP" : "SMB";
+        prompt_.set_title("Connexion " + protocol + " — " + net_field_label(index));
+        prompt_.field.set_placeholder(net_field_hint(index));
+        prompt_kind_ = PromptKind::network_field;
+        prompt_return_ = Layer::network;
+        prompt_.open(feedback, net_field_value(index));
+    }
+
+    void save_network(app::Feedback &feedback)
+    {
+        std::string error;
+        if (!remote::add_config(net_draft_, error))
+        {
+            show_toast(error, kDanger);
+            feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
+            return;
+        }
+        refresh_places();
+        const std::string root = remote::root_uri(net_draft_);
+        for (std::size_t i = 0; i < places_.size(); ++i)
+        {
+            if (places_[i].path == root)
+            {
+                place_ = static_cast<int>(i);
+                break;
+            }
+        }
+        if (load_dir(root, "", true))
+        {
+            layer_ = Layer::none;
+            zone_ = Zone::list;
+            show_toast("Connecté à « " + net_draft_.name + " »", kGreen);
+            feedback.play(audio::Cue::complete);
+            return;
+        }
+        net_mode_ = NetworkMode::list;
+        layer_ = Layer::network;
+        const auto &saved = remote::configs();
+        for (std::size_t i = 0; i < saved.size(); ++i)
+            if (saved[i].id == net_draft_.id)
+                net_focus_ = static_cast<int>(i) + 2;
+    }
+
+    void update_network(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (net_mode_ == NetworkMode::list)
+        {
+            const int count = net_item_count();
+            if (input.nav == Direction::up || input.nav == Direction::down)
+            {
+                const int next = net_focus_ + (input.nav == Direction::down ? 1 : -1);
+                if (next >= 0 && next < count)
+                {
+                    net_focus_ = next;
+                    feedback.play(audio::Cue::focus,
+                                  std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)),
+                                  ui::pan_for_x(960.0f));
+                }
+                else if (!input.nav_repeat)
+                {
+                    refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+                }
+            }
+            if (input.is_pressed(Action::confirm))
+            {
+                if (net_focus_ == 0)
+                    open_network_form(remote::Protocol::ftp, nullptr, feedback);
+                else if (net_focus_ == 1)
+                    open_network_form(remote::Protocol::smb, nullptr, feedback);
+                else
+                {
+                    const auto &saved = remote::configs();
+                    const int index = net_focus_ - 2;
+                    if (index >= 0 && index < static_cast<int>(saved.size()))
+                    {
+                        remote::Config config = saved[static_cast<std::size_t>(index)];
+                        if (load_dir(remote::root_uri(config), "", true))
+                        {
+                            layer_ = Layer::none;
+                            zone_ = Zone::list;
+                            feedback.play(audio::Cue::open);
+                        }
+                        else
+                        {
+                            feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
+                        }
+                    }
+                }
+            }
+            else if (input.is_pressed(Action::north))
+            {
+                const auto &saved = remote::configs();
+                const int index = net_focus_ - 2;
+                if (index >= 0 && index < static_cast<int>(saved.size()))
+                {
+                    remote::Config config = saved[static_cast<std::size_t>(index)];
+                    const remote::Protocol protocol = config.protocol;
+                    open_network_form(protocol, &config, feedback);
+                }
+                else
+                    deny(feedback);
+            }
+            else if (input.is_pressed(Action::west))
+            {
+                const auto &saved = remote::configs();
+                const int index = net_focus_ - 2;
+                if (index >= 0 && index < static_cast<int>(saved.size()))
+                {
+                    const std::string id = saved[static_cast<std::size_t>(index)].id;
+                    std::string error;
+                    if (remote::remove_config(id, error))
+                    {
+                        refresh_places();
+                        const int max_focus = std::max(0, net_item_count() - 1);
+                        net_focus_ = std::min(net_focus_, max_focus);
+                        show_toast("Connexion supprimée", kGreen);
+                        feedback.play(audio::Cue::erase, 0.95f);
+                    }
+                    else
+                    {
+                        show_toast(error, kDanger);
+                        deny(feedback);
+                    }
+                }
+                else
+                    deny(feedback);
+            }
+            else if (input.is_pressed(Action::back) || input.is_pressed(Action::menu))
+            {
+                layer_ = Layer::none;
+                feedback.play(audio::Cue::modal_close);
+            }
+        }
+        else
+        {
+            const int count = net_field_count();
+            if (input.nav == Direction::up || input.nav == Direction::down)
+            {
+                const int next = net_form_focus_ + (input.nav == Direction::down ? 1 : -1);
+                if (next >= 0 && next < count)
+                {
+                    net_form_focus_ = next;
+                    feedback.play(audio::Cue::focus,
+                                  std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)),
+                                  ui::pan_for_x(960.0f));
+                }
+                else if (!input.nav_repeat)
+                {
+                    refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+                }
+            }
+            if (input.is_pressed(Action::confirm))
+            {
+                start_network_field(net_form_focus_, feedback);
+            }
+            else if (input.is_pressed(Action::west))
+            {
+                save_network(feedback);
+            }
+            else if (input.is_pressed(Action::back))
+            {
+                net_mode_ = NetworkMode::list;
+                feedback.play(audio::Cue::modal_close);
+            }
+            else if (input.is_pressed(Action::menu))
+            {
+                deny(feedback);
+            }
+        }
+    }
+
+    void draw_network(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        if (net_mode_ == NetworkMode::form)
+        {
+            const bool ftp = net_draft_.protocol == remote::Protocol::ftp;
+            const Rect panel{460, 140, 1000, 700};
+            push_layer(list, Layer::network, panel);
+            glass_panel(list, glass, panel, kDialogRadius);
+            const float x = panel.x + 40;
+            const float w = panel.w - 80;
+            const std::string heading =
+                (net_draft_.id.empty() ? "NOUVELLE CONNEXION " : "MODIFIER LA CONNEXION ") +
+                (ftp ? std::string("FTP") : std::string("SMB"));
+            ui::text(list, fonts.semibold, heading, x, panel.y + 56, 15, kAccent,
+                     gfx::Align::left, 3.0f);
+            fit_text(list, fonts.regular,
+                     "Adresse IP numérique du PC (ex. 192.168.1.10), pas de nom de domaine.",
+                     x, panel.y + 94, 20, kInk.with_alpha(0.62f), w);
+            list.rounded_rect({panel.x + 24, panel.y + 118, panel.w - 48, 1}, 0,
+                              kWhite.with_alpha(0.1f));
+            for (int i = 0; i < net_field_count(); ++i)
+            {
+                const float y = panel.y + 140 + static_cast<float>(i) * 76.0f;
+                const float cy = y + 35.0f;
+                const bool focused = i == net_form_focus_;
+                ui::text(list, focused ? fonts.semibold : fonts.regular, net_field_label(i), x,
+                         cy + 7.0f, 21,
+                         kInk.with_alpha(focused ? 1.0f : 0.62f), gfx::Align::left);
+                const Rect box{x + 290, y + 10, w - 290, 50};
+                if (focused)
+                {
+                    Rect ring = box;
+                    ring.x += layer_nudge(Layer::network, true);
+                    ring.y += layer_nudge(Layer::network, false);
+                    list.glow(ring, kRadius + 2, 12, kAccent.with_alpha(0.16f));
+                    list.bordered_rect(ring, kRadius + 2, kAccent.with_alpha(0.14f), 2,
+                                       kAccent);
+                }
+                else
+                {
+                    list.rounded_rect(box, kRadius + 2, kWhite.with_alpha(0.04f));
+                    list.bordered_rect(box, kRadius + 2, kClear, 1.5f,
+                                       kWhite.with_alpha(0.1f));
+                }
+                const std::string value = net_field_value(i);
+                const bool empty = value.empty();
+                std::string shown = empty ? std::string(net_field_hint(i))
+                                          : (i == 4 ? std::string("••••••••") : value);
+                const Color ink = empty ? kInk.with_alpha(0.34f)
+                                        : kInk.with_alpha(focused ? 1.0f : 0.86f);
+                fit_text(list, empty ? fonts.regular : fonts.mono, shown, box.x + 18,
+                         box.cy() + 7.5f, 22, ink, box.w - 36);
+            }
+            fit_text(list, fonts.regular,
+                     "Square enregistre et se connecte · Confirmer modifie le champ.",
+                     x, panel.y + panel.h - 34, 19, kInk.with_alpha(0.45f), w);
+            pop_layer(list);
+            return;
+        }
+        const Rect panel{460, 170, 1000, 580};
+        push_layer(list, Layer::network, panel);
+        glass_panel(list, glass, panel, kDialogRadius);
+        const float x = panel.x + 40;
+        const float w = panel.w - 80;
+        ui::text(list, fonts.semibold, "CONNEXIONS RÉSEAU", x, panel.y + 56, 15, kAccent,
+                 gfx::Align::left, 3.0f);
+        fit_text(list, fonts.regular,
+                 "FTP et partages Samba (SMB2) — copiez des fichiers entre la PS5 et votre PC.",
+                 x, panel.y + 94, 21, kInk.with_alpha(0.65f), w);
+        list.rounded_rect({panel.x + 24, panel.y + 124, panel.w - 48, 1}, 0,
+                          kWhite.with_alpha(0.1f));
+        const auto &saved = remote::configs();
+        const int total = 2 + static_cast<int>(saved.size());
+        constexpr int kNetRows = 6;
+        const int first =
+            std::clamp(net_focus_ - (kNetRows - 1), 0, std::max(0, total - kNetRows));
+        const float row_h = 64.0f;
+        const float top = panel.y + 140;
+        for (int r = 0; r < kNetRows; ++r)
+        {
+            const int i = first + r;
+            if (i >= total)
+                break;
+            const float y = top + static_cast<float>(r) * row_h;
+            const bool focused = i == net_focus_;
+            const Rect row{panel.x + 24, y + 2, panel.w - 48, row_h - 6};
+            if (focused)
+            {
+                Rect ring = row;
+                ring.x += layer_nudge(Layer::network, true);
+                ring.y += layer_nudge(Layer::network, false);
+                list.glow(ring, kRadius + 2, 12, kAccent.with_alpha(0.14f));
+                list.bordered_rect(ring, kRadius + 2, kAccent.with_alpha(0.12f), 2, kAccent);
+            }
+            else
+            {
+                list.rounded_rect(row, kRadius + 2, kWhite.with_alpha(0.03f));
+            }
+            const float cy = row.cy();
+            const Color tint = focused ? kAccent : kInk.with_alpha(0.7f);
+            if (i < 2)
+                draw_icon(list, fsx::Kind::folder, panel.x + 62, cy, 30);
+            else
+                draw_drive(list, false, panel.x + 62, cy, 30, tint);
+            std::string title;
+            std::string detail;
+            if (i == 0)
+            {
+                title = "Nouvelle connexion FTP";
+                detail = "Serveur FTP sur votre PC (port 21)";
+            }
+            else if (i == 1)
+            {
+                title = "Nouvelle connexion SMB";
+                detail = "Partage Windows / Samba (SMB2)";
+            }
+            else
+            {
+                const remote::Config &config = saved[static_cast<std::size_t>(i - 2)];
+                title = config.name.empty() ? config.host : config.name;
+                if (config.protocol == remote::Protocol::ftp)
+                    detail = "ftp://" + (config.user.empty() ? std::string()
+                                                              : config.user + "@") +
+                             config.host;
+                else
+                    detail = "smb://" + config.host + "/" + config.share;
+            }
+            fit_text(list, focused ? fonts.semibold : fonts.regular, title, panel.x + 98,
+                     cy - 2.0f, 24, kInk.with_alpha(focused ? 1.0f : 0.86f), w - 60);
+            fit_text(list, fonts.regular, detail, panel.x + 98, cy + 23.0f, 18,
+                     kInk.with_alpha(0.5f), w - 60);
+        }
+        fit_text(list, fonts.regular, "Les connexions sont enregistrées sur la PS5.",
+                 x, panel.y + panel.h - 30, 18, kInk.with_alpha(0.4f), w);
+        pop_layer(list);
+    }
+
+// ---- animation --------------------------------------------------------
     float arrow_x(Sort sort) const
     {
         const ui::FontRef &font = context_.fonts.semibold;
@@ -2481,6 +3007,16 @@ class Explorer final : public app::Concept
     {
         const ui::Fonts &fonts = context_.fonts;
         const ui::GlyphStyle style = ui::GlyphStyle::dark(context_.settings.swap_confirm);
+        if (prompt_.is_open())
+        {
+            const ui::Hint hints[] = {{ui::Button::confirm, "Valider"},
+                                       {ui::Button::square, "Effacer"},
+                                       {ui::Button::triangle, "Espace"},
+                                       {ui::Button::l1, "Tout effacer"},
+                                       {ui::Button::back, "Annuler"}};
+            ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
+            return;
+        }
         switch (layer_)
         {
         case Layer::none:
@@ -2489,9 +3025,10 @@ class Explorer final : public app::Concept
             if (zone_ == Zone::rail)
             {
                 const ui::Hint hints[] = {{ui::Button::confirm, "Ouvrir"},
+                                          {ui::Button::options, "Réseaux"},
                                           {ui::Button::back, "Retour"}};
-                ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
-                draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 2) - 26.0f);
+                ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+                draw_ticker(list, kRight - ui::measure_hints(fonts, hints, 3) - 26.0f);
             }
             else if (entries_.empty())
             {
@@ -2544,6 +3081,25 @@ class Explorer final : public app::Concept
         {
             const ui::Hint hints[] = {{ui::Button::back, "Annuler"}};
             ui::draw_hints(list, fonts, style, hints, 1, kRight, true);
+            break;
+        }
+        case Layer::network:
+        {
+            if (net_mode_ == NetworkMode::form)
+            {
+                const ui::Hint hints[] = {{ui::Button::confirm, "Modifier"},
+                                           {ui::Button::square, "Enregistrer"},
+                                           {ui::Button::back, "Annuler"}};
+                ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+            }
+            else
+            {
+                const ui::Hint hints[] = {{ui::Button::confirm, "Choisir"},
+                                           {ui::Button::triangle, "Modifier"},
+                                           {ui::Button::square, "Supprimer"},
+                                           {ui::Button::back, "Fermer"}};
+                ui::draw_hints(list, fonts, style, hints, 4, kRight, true);
+            }
             break;
         }
         case Layer::prompt:
@@ -2618,6 +3174,12 @@ class Explorer final : public app::Concept
     ui::InputPrompt prompt_;
     PromptKind prompt_kind_ = PromptKind::rename;
     std::string prompt_target_;
+    Layer prompt_return_ = Layer::none;
+    NetworkMode net_mode_ = NetworkMode::list;
+    int net_focus_ = 0;
+    int net_form_focus_ = 0;
+    int net_edit_field_ = 0;
+    remote::Config net_draft_;
 
     fsx::Job job_;
     fsx::JobProgress job_prog_;

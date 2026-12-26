@@ -159,6 +159,25 @@ sources=()
 for source in "${source_paths[@]}"; do
     sources+=("${source#"$root/"}")
 done
+# Vendored libsmb2 (LGPL-2.1) provides the SMB2/3 client used by the Samba
+# browser. Only the core library sources are built; its tests and tools are not.
+mapfile -d '' -t smb2_sources < <(python3 - "$root/third_party/libsmb2/lib/sources.cmake" <<'PY_SMB2'
+import re, sys
+from pathlib import Path
+text = Path(sys.argv[1]).read_text()
+match = re.search(r"set\(SMB2_CORE_SOURCES(.*?)\)", text, re.S)
+if not match:
+    raise SystemExit("libsmb2 sources.cmake has no SMB2_CORE_SOURCES list")
+for token in match.group(1).split():
+    if token.endswith(".c"):
+        print("third_party/libsmb2/lib/" + token, end="\0")
+PY_SMB2
+)
+(( ${#smb2_sources[@]} > 0 )) || { echo "libsmb2 sources missing" >&2; exit 2; }
+for source in "${smb2_sources[@]}"; do
+    [[ -f $root/$source ]] || { echo "missing vendored source: $source" >&2; exit 2; }
+    sources+=("$source")
+done
 (( ${#sources[@]} > 0 )) || { echo "src/ has no C or C++ sources" >&2; exit 2; }
 
 definitions=()
@@ -179,7 +198,7 @@ pacbrew_archives=()
 # Make, PowerShell and direct builds share the same required OpenGL inputs.
 opengl_sdk=.deps/ps5-opengl/current
 definitions=(GL_GLEXT_PROTOTYPES=1 "${definitions[@]}")
-includes=(src "$opengl_sdk/include" "${includes[@]}")
+includes=(src "$opengl_sdk/include" third_party/libsmb2/include third_party/libsmb2/include/smb2 "${includes[@]}")
 archives=(.deps/ps5-opengl/libps5opengl-group.a "${archives[@]}")
 import_stubs=("$opengl_sdk/lib/libSceAgc.so" "$opengl_sdk/lib/libSceAgcDriver.so" "${import_stubs[@]}")
 
@@ -215,7 +234,7 @@ fi
 
 objects=()
 for source in "${sources[@]}"; do
-    [[ $source =~ ^src/[A-Za-z0-9_./-]+\.(c|cc|cpp)$ && -f $root/$source ]] || {
+    [[ $source =~ ^(src|third_party)/[A-Za-z0-9_./-]+\.(c|cc|cpp)$ && -f $root/$source ]] || {
         echo "invalid source: $source" >&2; exit 2;
     }
     object="$build/obj/$source.o"
@@ -224,7 +243,13 @@ for source in "${sources[@]}"; do
     args=("$standard" -O2 -Wall -Wextra -ffunction-sections -fdata-sections)
     [[ $source == *.c ]] || args+=(-fno-exceptions -fno-rtti)
     # Vendored upstream code is built as published; its warnings are not ours to fix.
-    [[ $source != src/third_party/* ]] || args+=(-w)
+    [[ $source != src/third_party/* && $source != third_party/* ]] || args+=(-w)
+    if [[ $source == third_party/libsmb2/lib/* ]]; then
+        # libsmb2's bundled AES/MD4/MD5/SHA/NTLM avoids OpenSSL; -Os keeps
+        # eboot.bin comfortably under the firmware's size limit.
+        args+=(-Os -DHAVE_CONFIG_H "-I$root/third_party/libsmb2/include" \
+            "-I$root/third_party/libsmb2/include/smb2" "-I$root/third_party/libsmb2/lib")
+    fi
     for definition in "${definitions[@]}"; do
         [[ $definition =~ ^[A-Za-z_][A-Za-z0-9_]*(=[A-Za-z0-9_]+)?$ ]] || {
             echo "invalid compile definition: $definition" >&2; exit 2;
