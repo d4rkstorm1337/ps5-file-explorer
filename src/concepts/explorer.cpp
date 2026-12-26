@@ -1,0 +1,2578 @@
+// PS5 File Explorer - native file manager backed by the real filesystem.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "concepts/concepts.hpp"
+#include "core/tween.hpp"
+#include "fs/explorer_fs.hpp"
+#include "ui/components/input_prompt.hpp"
+#include "ui/glyphs.hpp"
+#include "ui/motion.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace hui::concepts
+{
+namespace
+{
+using gfx::Color;
+using gfx::Rect;
+namespace fsx = hui::fsx;
+
+// ---- the visual language --------------------------------------------------
+const Color kWhite = Color::rgb(0xffffff);
+const Color kInk = Color::rgb(0xe8ecf3);
+const Color kGraphite = Color::rgb(0x14171c);
+const Color kPanel = Color::rgb(0x191d24);
+const Color kAccent = Color::rgb(0x5aa9ff);
+const Color kDanger = Color::rgb(0xff6f6f);
+const Color kGreen = Color::rgb(0x63d68f);
+const Color kWarn = Color::rgb(0xf0c463);
+const Color kSystem = Color::rgb(0x5d6675);
+const Color kClear = Color::rgb(0x000000, 0.0f);
+constexpr float kMargin = 96.0f;
+constexpr float kRight = 1824.0f;
+constexpr float kRailX = kMargin;
+constexpr float kRailW = 264.0f;
+constexpr float kListX = 392.0f;
+constexpr float kListW = 936.0f;
+constexpr float kPreviewX = 1360.0f;
+constexpr float kPreviewW = 464.0f;
+constexpr float kHeaderY = 203.0f;
+constexpr float kListTop = 220.0f;
+constexpr float kRowH = 52.0f;
+constexpr int kRows = 13;
+constexpr float kListH = kRowH * static_cast<float>(kRows);
+constexpr float kIconX = 36.0f;
+constexpr float kNameX = 66.0f;
+constexpr float kNameW = 440.0f;
+constexpr float kKindX = 556.0f;
+constexpr float kSizeX = 756.0f;
+constexpr float kDateX = 912.0f;
+constexpr float kCheckShift = 30.0f;
+constexpr float kNameSize = 24.0f;
+constexpr float kMonoSize = 20.0f;
+constexpr float kRadius = 10.0f;
+constexpr float kDialogRadius = 22.0f;
+constexpr float kBarY = 912.0f;
+constexpr float kMenuW = 300.0f;
+constexpr float kMenuHead = 46.0f;
+constexpr float kMenuItemH = 50.0f;
+constexpr float kMenuPad = 10.0f;
+constexpr float kPickRowH = 50.0f;
+constexpr int kPickRows = 8;
+
+constexpr const char *kTechniques[] = {
+    "Real POSIX file listing with folders first and four sort orders",
+    "Copy, move, rename, new folder and delete with background progress and cancel",
+    "Destination picker that refuses impossible targets (inside a source, same folder)",
+    "On-screen keyboard prompt for rename and new folder",
+    "Selection marks, context menu and confirmation before destructive actions",
+    "Storage gauge read from statvfs and a preview pane for the focused entry",
+};
+
+struct KindStyle
+{
+    const char *label;
+    std::uint32_t tint;
+};
+const KindStyle kKindStyles[fsx::kKinds] = {
+    {"Dossier", 0x6fb2ff},      {"Image", 0x5fd6b0},   {"Audio", 0xb9a2ff},
+    {"Vidéo", 0xff9479},        {"Archive", 0xe8c35c}, {"Sauvegarde", 0x63d2f2},
+    {"Texte", 0xb4bdca},        {"Application", 0xff9cc4}, {"Fichier", 0x9aa4b2},
+};
+
+Color tint_of(fsx::Kind kind)
+{
+    return Color::rgb(kKindStyles[static_cast<int>(kind)].tint);
+}
+const char *label_of(fsx::Kind kind)
+{
+    return kKindStyles[static_cast<int>(kind)].label;
+}
+
+enum class Sort : std::uint8_t
+{
+    name,
+    size,
+    date,
+    kind,
+};
+constexpr int kSorts = 4;
+constexpr const char *kSortHints[kSorts] = {"Tri : Nom", "Tri : Taille", "Tri : Date", "Tri : Type"};
+constexpr const char *kSortWords[kSorts] = {"par nom", "plus lourds d'abord", "plus récents d'abord",
+                                            "par type"};
+
+enum class Zone : std::uint8_t
+{
+    rail,
+    list,
+};
+
+enum class Layer : std::uint8_t
+{
+    none,
+    menu,
+    picker,
+    progress,
+    prompt,
+    confirm,
+    details,
+};
+constexpr int kLayers = 7;
+
+enum MenuItem : int
+{
+    kOpen,
+    kCopy,
+    kMove,
+    kRename,
+    kNewFolder,
+    kDelete,
+    kDetails,
+    kMenuItems,
+};
+constexpr const char *kMenuLabels[kMenuItems] = {
+    "Ouvrir", "Copier", "Déplacer", "Renommer", "Nouveau dossier", "Supprimer", "Détails"};
+
+enum class PromptKind : std::uint8_t
+{
+    rename,
+    new_folder,
+};
+
+struct Target
+{
+    std::string path;
+    std::string name;
+    bool dir = false;
+};
+
+// ---- small helpers --------------------------------------------------------
+void format_size(std::uint64_t bytes, char *out, std::size_t capacity)
+{
+    static constexpr const char *kUnits[] = {"o", "Ko", "Mo", "Go", "To"};
+    double value = static_cast<double>(bytes);
+    int unit = 0;
+    while (value >= 999.5 && unit < 4)
+    {
+        value /= 1024.0;
+        ++unit;
+    }
+    if (unit == 0)
+        std::snprintf(out, capacity, "%d o", static_cast<int>(bytes));
+    else if (unit == 1)
+        std::snprintf(out, capacity, "%.0f Ko", value);
+    else if (value < 9.995)
+        std::snprintf(out, capacity, "%.2f %s", value, kUnits[unit]);
+    else if (value < 99.95)
+        std::snprintf(out, capacity, "%.1f %s", value, kUnits[unit]);
+    else
+        std::snprintf(out, capacity, "%.0f %s", value, kUnits[unit]);
+}
+
+void format_bytes(std::uint64_t bytes, char *out, std::size_t capacity)
+{
+    char digits[32];
+    const int count = std::snprintf(digits, sizeof(digits), "%llu",
+                                    static_cast<unsigned long long>(bytes));
+    std::string grouped;
+    for (int i = 0; i < count; ++i)
+    {
+        if (i > 0 && (count - i) % 3 == 0)
+            grouped += ' ';
+        grouped += digits[i];
+    }
+    std::snprintf(out, capacity, "%s octets", grouped.c_str());
+}
+
+void format_date(std::int64_t mtime, char *out, std::size_t capacity)
+{
+    const std::time_t t = static_cast<std::time_t>(mtime);
+    const struct tm *local = std::localtime(&t);
+    if (local == nullptr)
+    {
+        std::snprintf(out, capacity, "—");
+        return;
+    }
+    std::strftime(out, capacity, "%Y-%m-%d", local);
+}
+
+void format_datetime(std::int64_t mtime, char *out, std::size_t capacity)
+{
+    const std::time_t t = static_cast<std::time_t>(mtime);
+    const struct tm *local = std::localtime(&t);
+    if (local == nullptr)
+    {
+        std::snprintf(out, capacity, "—");
+        return;
+    }
+    std::strftime(out, capacity, "%Y-%m-%d %H:%M", local);
+}
+
+int compare_names(const std::string &a, const std::string &b)
+{
+    const std::size_t count = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        char x = a[i];
+        char y = b[i];
+        if (x >= 'A' && x <= 'Z')
+            x = static_cast<char>(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z')
+            y = static_cast<char>(y - 'A' + 'a');
+        if (x != y)
+            return x < y ? -1 : 1;
+    }
+    if (a.size() == b.size())
+        return 0;
+    return a.size() < b.size() ? -1 : 1;
+}
+
+// ---- icons, assembled from kit shapes -------------------------------------
+void draw_icon(gfx::DrawList &list, fsx::Kind kind, float cx, float cy, float s)
+{
+    const Color tint = tint_of(kind);
+    const Color wash = tint.with_alpha(0.16f);
+    const float h = s * 0.5f;
+    const float stroke = std::max(1.5f, s * 0.065f);
+    const Rect page{cx - s * 0.36f, cy - h, s * 0.72f, s};
+    switch (kind)
+    {
+    case fsx::Kind::folder:
+    {
+        const Color back = gfx::mix(tint, kGraphite, 0.38f);
+        list.rounded_rect({cx - h, cy - s * 0.42f, s * 0.46f, s * 0.3f}, s * 0.09f, back);
+        list.rounded_rect({cx - h, cy - s * 0.3f, s, s * 0.72f}, s * 0.1f, back);
+        list.gradient_rect({cx - h, cy - s * 0.19f, s, s * 0.61f}, s * 0.1f, tint,
+                           gfx::mix(tint, kGraphite, 0.2f));
+        break;
+    }
+    case fsx::Kind::image:
+    {
+        const Rect frame{cx - h, cy - s * 0.4f, s, s * 0.8f};
+        list.bordered_rect(frame, s * 0.1f, wash, stroke, tint);
+        list.circle(cx + s * 0.2f, cy - s * 0.15f, s * 0.085f, tint);
+        const float base = frame.y + frame.h - stroke - s * 0.05f;
+        list.triangle({cx - s * 0.36f, base - s * 0.32f, s * 0.46f, s * 0.32f}, tint);
+        list.triangle({cx - s * 0.02f, base - s * 0.2f, s * 0.36f, s * 0.2f},
+                      tint.with_alpha(0.65f));
+        break;
+    }
+    case fsx::Kind::music:
+    {
+        const float r = s * 0.13f;
+        const float x1 = cx - s * 0.2f + r - stroke * 0.5f;
+        const float x2 = cx + s * 0.24f + r - stroke * 0.5f;
+        list.circle(cx - s * 0.2f, cy + s * 0.27f, r, tint);
+        list.circle(cx + s * 0.24f, cy + s * 0.17f, r, tint);
+        list.line(x1, cy + s * 0.27f, x1, cy - s * 0.28f, stroke, tint);
+        list.line(x2, cy + s * 0.17f, x2, cy - s * 0.38f, stroke, tint);
+        list.line(x1, cy - s * 0.28f, x2, cy - s * 0.38f, stroke * 1.9f, tint);
+        break;
+    }
+    case fsx::Kind::video:
+    {
+        const Rect frame{cx - h, cy - s * 0.36f, s, s * 0.72f};
+        list.bordered_rect(frame, s * 0.1f, wash, stroke, tint);
+        for (int i = 0; i < 4; ++i)
+        {
+            const float x = frame.x + s * (0.15f + 0.2f * static_cast<float>(i));
+            const float hole = s * 0.07f;
+            list.rounded_rect({x, frame.y + stroke + s * 0.04f, s * 0.1f, hole}, 1, tint);
+            list.rounded_rect({x, frame.y + frame.h - stroke - s * 0.04f - hole, s * 0.1f, hole}, 1,
+                              tint);
+        }
+        list.triangle({cx - s * 0.1f, cy - s * 0.12f, s * 0.24f, s * 0.24f}, tint, 0.0f, 1.5708f);
+        break;
+    }
+    case fsx::Kind::archive:
+    {
+        list.bordered_rect(page, s * 0.1f, wash, stroke, tint);
+        for (int i = 0; i < 5; ++i)
+        {
+            const float x = cx - s * 0.08f + static_cast<float>(i % 2) * s * 0.08f;
+            list.rounded_rect({x, page.y + stroke + s * 0.05f + static_cast<float>(i) * s * 0.1f,
+                               s * 0.08f, s * 0.08f},
+                              1, tint);
+        }
+        list.bordered_rect({cx - s * 0.1f, cy + s * 0.16f, s * 0.2f, s * 0.2f}, s * 0.05f, kClear,
+                           stroke * 0.8f, tint);
+        break;
+    }
+    case fsx::Kind::save:
+    {
+        const Rect card{cx - s * 0.4f, cy - s * 0.44f, s * 0.8f, s * 0.88f};
+        list.bordered_rect(card, s * 0.1f, wash, stroke, tint);
+        list.rounded_rect({cx - s * 0.2f, card.y + stroke, s * 0.4f, s * 0.24f}, s * 0.03f, tint);
+        list.bordered_rect({cx - s * 0.24f, cy + s * 0.04f, s * 0.48f, s * 0.26f}, s * 0.04f, kClear,
+                           stroke * 0.8f, tint);
+        break;
+    }
+    case fsx::Kind::text:
+    {
+        list.bordered_rect(page, s * 0.1f, wash, stroke, tint);
+        for (int i = 0; i < 4; ++i)
+        {
+            const float y = cy - s * 0.24f + static_cast<float>(i) * s * 0.16f;
+            list.line(cx - s * 0.18f, y, cx + (i == 3 ? s * 0.02f : s * 0.18f), y, stroke * 0.8f,
+                      tint);
+        }
+        break;
+    }
+    case fsx::Kind::app:
+    {
+        list.gradient_rect({cx - s * 0.42f, cy - s * 0.42f, s * 0.84f, s * 0.84f}, s * 0.24f, tint,
+                           gfx::mix(tint, kGraphite, 0.32f));
+        for (int i = 0; i < 4; ++i)
+        {
+            list.circle(cx + (i % 2 == 0 ? -1.0f : 1.0f) * s * 0.14f,
+                        cy + (i < 2 ? -1.0f : 1.0f) * s * 0.14f, s * 0.075f,
+                        kGraphite.with_alpha(0.82f));
+        }
+        break;
+    }
+    case fsx::Kind::other:
+    {
+        list.bordered_rect(page, s * 0.1f, wash, stroke, tint);
+        list.line(cx - s * 0.18f, cy, cx + s * 0.18f, cy, stroke * 0.8f, tint);
+        break;
+    }
+    }
+}
+
+void draw_drive(gfx::DrawList &list, bool removable, float cx, float cy, float s, Color tint)
+{
+    const float stroke = std::max(1.5f, s * 0.065f);
+    if (removable)
+    {
+        list.rounded_rect({cx - s * 0.5f, cy - s * 0.13f, s * 0.24f, s * 0.26f}, s * 0.04f, tint);
+        list.bordered_rect({cx - s * 0.3f, cy - s * 0.24f, s * 0.8f, s * 0.48f}, s * 0.1f,
+                           tint.with_alpha(0.16f), stroke, tint);
+        list.circle(cx + s * 0.3f, cy, s * 0.06f, tint);
+        return;
+    }
+    list.bordered_rect({cx - s * 0.5f, cy - s * 0.32f, s, s * 0.64f}, s * 0.12f,
+                       tint.with_alpha(0.16f), stroke, tint);
+    list.line(cx - s * 0.3f, cy + s * 0.1f, cx + s * 0.06f, cy + s * 0.1f, stroke * 0.8f,
+              tint.with_alpha(0.6f));
+    list.circle(cx + s * 0.3f, cy + s * 0.1f, s * 0.06f, tint);
+}
+
+void draw_check(gfx::DrawList &list, float cx, float cy, float r, Color disc, Color ink)
+{
+    if (r < 0.5f)
+        return;
+    list.circle(cx, cy, r, disc);
+    const float t = r * 0.24f;
+    list.line(cx - r * 0.45f, cy + r * 0.04f, cx - r * 0.12f, cy + r * 0.38f, t, ink);
+    list.line(cx - r * 0.12f, cy + r * 0.38f, cx + r * 0.46f, cy - r * 0.3f, t, ink);
+}
+
+void draw_chevron(gfx::DrawList &list, float cx, float cy, float s, Color color)
+{
+    list.line(cx - s * 0.3f, cy - s * 0.5f, cx + s * 0.3f, cy, 2.0f, color);
+    list.line(cx + s * 0.3f, cy, cx - s * 0.3f, cy + s * 0.5f, 2.0f, color);
+}
+
+float fit_text(gfx::DrawList &list, const ui::FontRef &font, std::string_view value, float x,
+               float baseline, float size, Color color, float max_width,
+               gfx::Align align = gfx::Align::left)
+{
+    if (font.measure(value, size) <= max_width)
+        return ui::text(list, font, value, x, baseline, size, color, align);
+    return ui::text(list, font, font.font->fit(value, size, max_width), x, baseline, size, color,
+                    align);
+}
+
+void glass_panel(gfx::DrawList &list, std::uint32_t glass, const Rect &r, float radius)
+{
+    list.shadow({r.x, r.y + 18, r.w, r.h}, radius, 46, Color::rgb(0x000000, 0.55f));
+    list.glass(glass, r, radius, kWhite);
+    list.rounded_rect(r, radius, kPanel.with_alpha(0.72f));
+    list.bordered_rect(r, radius, kClear, 1.5f, kWhite.with_alpha(0.14f));
+}
+
+// ---- the explorer ---------------------------------------------------------
+class Explorer final : public app::Concept
+{
+  public:
+    explicit Explorer(app::Context &context) : context_(context)
+    {
+        configure_prompt();
+        refresh_places();
+        for (std::size_t i = 0; i < places_.size(); ++i)
+        {
+            if (load_dir(places_[i].path, "", false))
+            {
+                place_ = static_cast<int>(i);
+                break;
+            }
+        }
+        if (cwd_.empty() && !places_.empty())
+        {
+            cwd_ = places_[0].path;
+            refresh_space();
+        }
+        menu_pos_.snap(0.0f);
+        pick_pos_.snap(0.0f);
+        confirm_pos_.snap(0.0f);
+        bar_.snap(0.0f);
+        toast_.snap(0.0f);
+        dim_.snap(0.0f);
+        gauge_fx_.snap(0.0f);
+    }
+
+    const app::ConceptInfo &info() const override
+    {
+        static const app::ConceptInfo kInfo{
+            "explorer",
+            "Explorateur de fichiers",
+            "Gestionnaire de fichiers natif : copier, déplacer, renommer, supprimer",
+            "src/concepts/explorer.cpp",
+            audio::SoundSet::paper,
+            kAccent,
+            kTechniques,
+        };
+        return kInfo;
+    }
+
+    void enter() override
+    {
+        age_ = 0.0f;
+        layer_ = Layer::none;
+        zone_ = Zone::list;
+        if (prompt_.is_open() || prompt_.visible())
+            prompt_.dismiss();
+        refresh_space();
+    }
+
+    void update(const InputFrame &input, float dt, app::Feedback &feedback) override
+    {
+        age_ += dt;
+        clock_ += dt;
+        switch (layer_)
+        {
+        case Layer::none:
+            if (zone_ == Zone::rail)
+                update_rail(input, feedback);
+            else
+                update_list(input, feedback);
+            break;
+        case Layer::menu:
+            update_menu(input, feedback);
+            break;
+        case Layer::picker:
+            update_picker(input, feedback);
+            break;
+        case Layer::progress:
+            update_progress(input, feedback);
+            break;
+        case Layer::prompt:
+            update_prompt(input, feedback);
+            break;
+        case Layer::confirm:
+            update_confirm(input, feedback);
+            break;
+        case Layer::details:
+            update_details(input, feedback);
+            break;
+        }
+        advance(dt);
+    }
+
+    void draw(app::Frame &frame) const override
+    {
+        frame.backdrop.mode = gfx::BackdropMode::gradient;
+        frame.backdrop.colors[0] = Color::rgb(0x191d24);
+        frame.backdrop.colors[1] = Color::rgb(0x0e1014);
+        frame.backdrop.colors[2] = Color::rgb(0x21405f);
+        frame.backdrop.params[0] = 0.78f;
+        frame.backdrop.params[1] = 0.0f;
+        frame.backdrop.params[2] = 0.45f;
+        frame.backdrop.time = context_.settings.reduced_motion ? 0.0f : clock_;
+
+        gfx::DrawList &list = frame.scene;
+        const float back = dim_.value;
+        list.push_transform(1.0f - 0.02f * back, 960, 540, 0, 0);
+        draw_top(list);
+        draw_rail(list);
+        draw_list(list);
+        draw_preview(list);
+        draw_selection_bar(list);
+        list.pop_transform();
+        if (back > 0.01f)
+            list.rounded_rect({0, 0, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0,
+                              Color::rgb(0x06080b, 0.5f * back));
+
+        gfx::DrawList &overlay = frame.overlay;
+        bool glass = prompt_.visible();
+        for (int i = 1; i < kLayers; ++i)
+            glass = glass || fx_[i].value > 0.01f;
+        if (glass)
+        {
+            frame.glass = true;
+            if (fx_[static_cast<int>(Layer::menu)].value > 0.01f)
+                draw_menu(overlay, frame.glass_texture);
+            if (fx_[static_cast<int>(Layer::picker)].value > 0.01f)
+                draw_picker(overlay, frame.glass_texture);
+            if (fx_[static_cast<int>(Layer::progress)].value > 0.01f)
+                draw_progress(overlay, frame.glass_texture);
+            if (fx_[static_cast<int>(Layer::confirm)].value > 0.01f)
+                draw_confirm(overlay, frame.glass_texture);
+            if (fx_[static_cast<int>(Layer::details)].value > 0.01f)
+                draw_details(overlay, frame.glass_texture);
+        }
+        if (prompt_.visible())
+        {
+            ui::Canvas canvas{overlay, context_.fonts, frame.glass_texture, clock_};
+            prompt_.draw(canvas);
+        }
+        draw_toast(overlay);
+        draw_hints(layer_ == Layer::none ? frame.scene : overlay);
+    }
+
+    std::span<const app::TourStep> tour() const override
+    {
+#ifdef __PROSPERO__
+        return {};
+#else
+        return kTour;
+#endif
+    }
+
+  private:
+    // ---- setup ------------------------------------------------------------
+    void configure_prompt()
+    {
+        prompt_.style.theme = ui::default_theme();
+        prompt_.style.width = 1000.0f;
+        prompt_.style.done_label = "Valider";
+        prompt_.style.cancel_label = "Annuler";
+        prompt_.style.max_length = 180;
+        prompt_.style.auto_capital = false;
+        prompt_.style.trim = true;
+        prompt_.style.empty_error = "Saisissez un nom";
+        prompt_.keyboard.style.bindings = ui::KeyboardBindings::standard();
+        prompt_.keyboard.style.space_label = "Espace";
+        prompt_.keyboard.style.done_label = "Valider";
+        prompt_.set_bounds({0.0f, 0.0f, gfx::kVirtualWidth, gfx::kVirtualHeight});
+    }
+
+    void refresh_places()
+    {
+        std::string keep;
+        if (place_ >= 0 && static_cast<std::size_t>(place_) < places_.size())
+            keep = places_[static_cast<std::size_t>(place_)].path;
+        std::vector<fsx::Place> fresh = fsx::discover_places();
+        if (fresh.empty())
+            fresh.push_back({"/", "Racine", false, true});
+        places_ = std::move(fresh);
+        place_ = 0;
+        for (std::size_t i = 0; i < places_.size(); ++i)
+        {
+            if (places_[i].path == keep)
+            {
+                place_ = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    int place_of(const std::string &path) const
+    {
+        int best = -1;
+        std::size_t best_len = 0;
+        for (std::size_t i = 0; i < places_.size(); ++i)
+        {
+            if (fsx::is_inside(path, places_[i].path) && places_[i].path.size() >= best_len)
+            {
+                best = static_cast<int>(i);
+                best_len = places_[i].path.size();
+            }
+        }
+        return best;
+    }
+
+    int current_place() const
+    {
+        return place_of(cwd_);
+    }
+
+    void refresh_space()
+    {
+        const int here = current_place();
+        const std::string root = here >= 0 ? places_[static_cast<std::size_t>(here)].path : cwd_;
+        space_ = fsx::space_info(root.empty() ? "/" : root);
+        space_timer_ = 0.75f;
+    }
+
+    // ---- filesystem navigation --------------------------------------------
+    void remember_focus()
+    {
+        if (cwd_.empty())
+            return;
+        if (!entries_.empty())
+            memory_[cwd_] = entries_[static_cast<std::size_t>(std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1))].name;
+    }
+
+    int find_entry(const std::string &name) const
+    {
+        for (std::size_t i = 0; i < entries_.size(); ++i)
+        {
+            if (entries_[i].name == name)
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
+
+    void sort_entries(const std::string &keep_name)
+    {
+        std::string wanted = keep_name;
+        if (wanted.empty() && !entries_.empty())
+            wanted = entries_[static_cast<std::size_t>(
+                std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1))].name;
+        std::sort(entries_.begin(), entries_.end(),
+                  [this](const fsx::Entry &a, const fsx::Entry &b)
+                  {
+                      if (a.dir != b.dir)
+                          return a.dir;
+                      if (sort_ == Sort::size && a.size != b.size)
+                          return a.size > b.size;
+                      if (sort_ == Sort::date && a.mtime != b.mtime)
+                          return a.mtime > b.mtime;
+                      if (sort_ == Sort::kind && a.kind != b.kind)
+                          return static_cast<int>(a.kind) < static_cast<int>(b.kind);
+                      const int names = compare_names(a.name, b.name);
+                      return names != 0 ? names < 0 : a.name < b.name;
+                  });
+        if (!wanted.empty())
+        {
+            const int found = find_entry(wanted);
+            if (found >= 0)
+            {
+                focus_ = found;
+                return;
+            }
+        }
+        focus_ = entries_.empty()
+                     ? 0
+                     : std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1);
+    }
+
+    bool load_dir(const std::string &path, const std::string &preferred, bool remember)
+    {
+        const std::string target_path = fsx::normalize_path(path);
+        const std::string wanted_name = preferred;
+        std::vector<fsx::Entry> list;
+        std::string error;
+        if (!fsx::list_dir(target_path, list, error))
+        {
+            show_toast(error, kDanger);
+            return false;
+        }
+        if (remember)
+            remember_focus();
+        cwd_ = target_path;
+        entries_ = std::move(list);
+        sort_entries("");
+        std::string wanted = wanted_name;
+        if (wanted.empty())
+        {
+            const auto known = memory_.find(cwd_);
+            if (known != memory_.end())
+                wanted = known->second;
+        }
+        focus_ = 0;
+        if (!wanted.empty())
+        {
+            const int found = find_entry(wanted);
+            if (found >= 0)
+                focus_ = found;
+        }
+        highlight_y_.snap(static_cast<float>(focus_) * kRowH);
+        reveal_focus();
+        scroll_.position.snap(scroll_.position.target);
+        stat_entry(cwd_, cwd_info_, error);
+        refresh_space();
+        return true;
+    }
+
+    void reload_current(const std::string &preferred = {})
+    {
+        const std::string cwd = cwd_;
+        const int old_focus = focus_;
+        std::vector<fsx::Entry> list;
+        std::string error;
+        if (!fsx::list_dir(cwd, list, error))
+        {
+            show_toast(error, kDanger);
+            return;
+        }
+        entries_ = std::move(list);
+        sort_entries("");
+        focus_ = entries_.empty() ? 0 : std::clamp(old_focus, 0, static_cast<int>(entries_.size()) - 1);
+        if (!preferred.empty())
+        {
+            const int found = find_entry(preferred);
+            if (found >= 0)
+                focus_ = found;
+        }
+        highlight_y_.snap(static_cast<float>(focus_) * kRowH);
+        reveal_focus();
+        scroll_.position.snap(scroll_.position.target);
+        stat_entry(cwd_, cwd_info_, error);
+        refresh_space();
+    }
+
+    void reveal_focus()
+    {
+        if (entries_.empty())
+        {
+            scroll_.position.target = 0.0f;
+            return;
+        }
+        const float start = static_cast<float>(focus_) * kRowH;
+        scroll_.reveal(start, start + kRowH, kListH, kRowH,
+                       static_cast<float>(entries_.size()) * kRowH);
+    }
+
+    // ---- input: list ------------------------------------------------------
+    void update_list(const InputFrame &input, app::Feedback &feedback)
+    {
+        const bool empty = entries_.empty();
+        switch (input.nav)
+        {
+        case Direction::up:
+        case Direction::down:
+            step_focus(input.nav == Direction::down ? 1 : -1, input.nav_repeat, audio::Cue::focus,
+                       feedback);
+            break;
+        case Direction::left:
+            remember_focus();
+            refresh_places();
+            {
+                const int here = current_place();
+                if (here >= 0)
+                    place_ = here;
+                place_ = std::clamp(place_, 0, std::max(0, static_cast<int>(places_.size()) - 1));
+            }
+            zone_ = Zone::rail;
+            feedback.play(audio::Cue::focus, 1.0f, ui::pan_for_x(kRailX + kRailW * 0.5f));
+            break;
+        case Direction::right:
+            if (!input.nav_repeat)
+                refuse(feedback, 1.0f, 0.0f);
+            break;
+        case Direction::none:
+            break;
+        }
+
+        if (input.is_pressed(Action::confirm))
+        {
+            if (empty)
+                refuse(feedback, 1.0f, 0.0f);
+            else
+                open_entry(entries_[static_cast<std::size_t>(focus_)], feedback);
+        }
+        else if (input.is_pressed(Action::back))
+        {
+            if (has_selection())
+            {
+                clear_selection(feedback);
+            }
+            else
+            {
+                go_up(feedback);
+            }
+        }
+        else if (input.is_pressed(Action::menu))
+        {
+            open_menu(feedback);
+        }
+        else if (input.is_pressed(Action::west))
+        {
+            if (empty)
+                refuse(feedback, 1.0f, 0.0f);
+            else
+                toggle_selected(feedback);
+        }
+        else if (input.is_pressed(Action::north))
+        {
+            cycle_sort(feedback);
+        }
+        else if (input.is_pressed(Action::jump_prev))
+        {
+            step_focus(-(kRows - 1), false, audio::Cue::slide, feedback);
+        }
+        else if (input.is_pressed(Action::jump_next))
+        {
+            step_focus(kRows - 1, false, audio::Cue::slide, feedback);
+        }
+    }
+
+    void step_focus(int delta, bool repeat, audio::Cue cue, app::Feedback &feedback)
+    {
+        const int count = static_cast<int>(entries_.size());
+        if (count == 0)
+        {
+            if (!repeat)
+                refuse(feedback, 0.0f, delta > 0 ? 1.0f : -1.0f);
+            return;
+        }
+        const int next = std::clamp(focus_ + delta, 0, count - 1);
+        if (next == focus_)
+        {
+            if (!repeat)
+                refuse(feedback, 0.0f, delta > 0 ? 1.0f : -1.0f);
+            return;
+        }
+        focus_ = next;
+        feedback.play(cue, std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)),
+                      ui::pan_for_x(kListX + kListW * 0.5f));
+    }
+
+    void refuse(app::Feedback &feedback, float dx, float dy)
+    {
+        feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.6f);
+        feedback.rumble(0.25f, 0.05f);
+        nudge_.trigger();
+        nudge_x_ = dx;
+        nudge_y_ = dy;
+    }
+
+    void deny(app::Feedback &feedback)
+    {
+        feedback.play(audio::Cue::invalid, 1.0f, 0.0f, 0.7f);
+        feedback.rumble(0.25f, 0.05f);
+        nudge_.trigger();
+        nudge_x_ = 1.0f;
+        nudge_y_ = 0.0f;
+    }
+
+    bool has_selection() const
+    {
+        for (const fsx::Entry &entry : entries_)
+            if (entry.selected)
+                return true;
+        return false;
+    }
+
+    void clear_selection(app::Feedback &feedback)
+    {
+        for (fsx::Entry &entry : entries_)
+            entry.selected = false;
+        feedback.play(audio::Cue::undo);
+    }
+
+    void toggle_selected(app::Feedback &feedback)
+    {
+        fsx::Entry &row = entries_[static_cast<std::size_t>(focus_)];
+        row.selected = !row.selected;
+        int count = 0;
+        for (const fsx::Entry &entry : entries_)
+            count += entry.selected ? 1 : 0;
+        feedback.play(audio::Cue::mark,
+                      1.0f + 0.04f * static_cast<float>(std::min(count, 10)),
+                      ui::pan_for_x(kListX + kIconX));
+    }
+
+    void cycle_sort(app::Feedback &feedback)
+    {
+        sort_ = static_cast<Sort>((static_cast<int>(sort_) + 1) % kSorts);
+        const std::string keep = entries_.empty()
+                                     ? std::string()
+                                     : entries_[static_cast<std::size_t>(
+                                           std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1))].name;
+        sort_entries(keep);
+        highlight_y_.snap(static_cast<float>(focus_) * kRowH);
+        reveal_focus();
+        scroll_.position.snap(scroll_.position.target);
+        feedback.play(audio::Cue::tab, 1.0f + 0.05f * static_cast<float>(sort_),
+                      ui::pan_for_x(kListX + 500.0f));
+    }
+
+    void open_entry(const fsx::Entry &entry, app::Feedback &feedback)
+    {
+        if (entry.dir)
+        {
+            if (load_dir(entry.path, "", true))
+            {
+                zone_ = Zone::list;
+                feedback.play(audio::Cue::open, 1.04f, ui::pan_for_x(kListX + kListW * 0.5f));
+            }
+            return;
+        }
+        open_details(entry, feedback);
+    }
+
+    void go_up(app::Feedback &feedback)
+    {
+        if (cwd_.empty() || cwd_ == "/")
+        {
+            refuse(feedback, -1.0f, 0.0f);
+            return;
+        }
+        const std::string parent = fsx::parent_path(cwd_);
+        const int here = current_place();
+        if (here >= 0 && !fsx::is_inside(parent, places_[static_cast<std::size_t>(here)].path))
+        {
+            refuse(feedback, -1.0f, 0.0f);
+            return;
+        }
+        if (load_dir(parent, fsx::base_name(cwd_), true))
+            feedback.play(audio::Cue::back, 1.0f, ui::pan_for_x(kListX + kListW * 0.5f));
+    }
+
+    // ---- input: places rail ----------------------------------------------
+    void update_rail(const InputFrame &input, app::Feedback &feedback)
+    {
+        const int count = static_cast<int>(places_.size());
+        switch (input.nav)
+        {
+        case Direction::up:
+        case Direction::down:
+        {
+            const int next = place_ + (input.nav == Direction::down ? 1 : -1);
+            if (next >= 0 && next < count)
+            {
+                place_ = next;
+                feedback.play(audio::Cue::focus,
+                              std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)),
+                              ui::pan_for_x(kRailX + kRailW * 0.5f));
+            }
+            else if (!input.nav_repeat)
+            {
+                refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+            }
+            break;
+        }
+        case Direction::right:
+            zone_ = Zone::list;
+            feedback.play(audio::Cue::focus, 1.0f, ui::pan_for_x(kListX + kListW * 0.5f));
+            break;
+        case Direction::left:
+            if (!input.nav_repeat)
+                refuse(feedback, -1.0f, 0.0f);
+            break;
+        case Direction::none:
+            break;
+        }
+
+        if (input.is_pressed(Action::confirm))
+        {
+            if (place_ < 0 || place_ >= count)
+                return;
+            const std::string path = places_[static_cast<std::size_t>(place_)].path;
+            if (load_dir(path, "", true))
+            {
+                zone_ = Zone::list;
+                feedback.play(audio::Cue::open, 1.02f, ui::pan_for_x(kRailX + kRailW * 0.5f));
+            }
+        }
+        else if (input.is_pressed(Action::back))
+        {
+            zone_ = Zone::list;
+            feedback.play(audio::Cue::back);
+        }
+        else if (input.is_pressed(Action::north))
+        {
+            cycle_sort(feedback);
+        }
+        else if (input.is_pressed(Action::west) || input.is_pressed(Action::menu))
+        {
+            deny(feedback);
+        }
+    }
+
+    // ---- targets ----------------------------------------------------------
+    std::vector<Target> targets() const
+    {
+        std::vector<Target> out;
+        for (const fsx::Entry &entry : entries_)
+        {
+            if (entry.selected)
+                out.push_back({entry.path, entry.name, entry.dir});
+        }
+        if (out.empty() && !entries_.empty())
+        {
+            const fsx::Entry &entry =
+                entries_[static_cast<std::size_t>(std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1))];
+            out.push_back({entry.path, entry.name, entry.dir});
+        }
+        return out;
+    }
+
+    // ---- context menu -----------------------------------------------------
+    Rect menu_rect() const
+    {
+        const float h = kMenuPad * 2 + kMenuHead + kMenuItemH * static_cast<float>(kMenuItems);
+        const float y = std::clamp(menu_cy_ - kMenuPad - kMenuHead - kMenuItemH * 0.5f, 72.0f,
+                                   968.0f - h);
+        return {kListX + kListW - kMenuW - 8.0f, y, kMenuW, h};
+    }
+
+    bool menu_enabled(int item) const
+    {
+        if (menu_targets_.empty())
+            return item == kNewFolder;
+        if (menu_targets_.size() > 1)
+            return !(item == kOpen || item == kRename || item == kDetails);
+        if (item == kOpen)
+            return menu_targets_[0].dir;
+        return true;
+    }
+
+    void open_menu(app::Feedback &feedback)
+    {
+        menu_targets_ = targets();
+        const bool single = menu_targets_.size() <= 1;
+        if (menu_targets_.empty())
+            menu_title_ = "Dossier vide";
+        else if (single)
+            menu_title_ = menu_targets_[0].name;
+        else
+            menu_title_ = std::to_string(menu_targets_.size()) + " éléments";
+        if (menu_targets_.empty())
+            menu_item_ = kNewFolder;
+        else if (single && menu_targets_[0].dir)
+            menu_item_ = kOpen;
+        else
+            menu_item_ = kCopy;
+        if (menu_targets_.empty() && entries_.empty())
+            menu_cy_ = kListTop + kRowH * 0.5f;
+        else
+            menu_cy_ = kListTop + (static_cast<float>(focus_) + 0.5f) * kRowH - scroll_.offset();
+        menu_pos_.snap(static_cast<float>(menu_item_));
+        layer_ = Layer::menu;
+        feedback.play(audio::Cue::modal_open, 1.0f, ui::pan_for_x(menu_rect().cx()));
+    }
+
+    void update_menu(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            const int next = menu_item_ + (input.nav == Direction::down ? 1 : -1);
+            if (next >= 0 && next < kMenuItems)
+            {
+                menu_item_ = next;
+                feedback.play(audio::Cue::focus, 1.06f - 0.02f * static_cast<float>(next),
+                              ui::pan_for_x(menu_rect().cx()));
+            }
+            else if (!input.nav_repeat)
+            {
+                refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+            }
+        }
+        if (input.is_pressed(Action::confirm))
+        {
+            if (!menu_enabled(menu_item_))
+            {
+                deny(feedback);
+                return;
+            }
+            switch (menu_item_)
+            {
+            case kOpen:
+                if (!menu_targets_.empty() && menu_targets_[0].dir)
+                {
+                    layer_ = Layer::none;
+                    if (load_dir(menu_targets_[0].path, "", true))
+                        feedback.play(audio::Cue::select);
+                }
+                break;
+            case kCopy:
+            case kMove:
+                if (!menu_targets_.empty())
+                {
+                    start_picker(menu_item_ == kMove, menu_targets_, feedback);
+                    feedback.play(audio::Cue::select);
+                }
+                break;
+            case kRename:
+                if (!menu_targets_.empty())
+                {
+                    layer_ = Layer::none;
+                    start_prompt(PromptKind::rename, menu_targets_[0].path,
+                                 menu_targets_[0].name, feedback);
+                    feedback.play(audio::Cue::select);
+                }
+                break;
+            case kNewFolder:
+                layer_ = Layer::none;
+                start_prompt(PromptKind::new_folder, std::string(),
+                             fsx::unique_destination(cwd_, "Nouveau dossier", true), feedback);
+                feedback.play(audio::Cue::select);
+                break;
+            case kDelete:
+                if (!menu_targets_.empty())
+                {
+                    open_confirm(menu_targets_, feedback);
+                }
+                break;
+            case kDetails:
+                if (!menu_targets_.empty())
+                {
+                    fsx::Entry entry;
+                    std::string error;
+                    if (fsx::stat_entry(menu_targets_[0].path, entry, error))
+                        open_details(entry, feedback);
+                }
+                break;
+            default:
+                break;
+            }
+        }
+        else if (input.is_pressed(Action::back) || input.is_pressed(Action::menu))
+        {
+            layer_ = Layer::none;
+            feedback.play(audio::Cue::modal_close);
+        }
+    }
+
+    // ---- destination picker ----------------------------------------------
+    bool load_picker_dir(const std::string &path, const std::string &preferred)
+    {
+        const std::string target_path = fsx::normalize_path(path);
+        const std::string wanted_name = preferred;
+        std::vector<fsx::Entry> list;
+        std::string error;
+        if (!fsx::list_dir(target_path, list, error))
+        {
+            show_toast(error, kDanger);
+            return false;
+        }
+        pick_entries_.clear();
+        for (fsx::Entry &entry : list)
+        {
+            if (entry.dir)
+                pick_entries_.push_back(std::move(entry));
+        }
+        pick_dir_ = target_path;
+        pick_focus_ = 0;
+        if (!wanted_name.empty())
+        {
+            for (std::size_t i = 0; i < pick_entries_.size(); ++i)
+            {
+                if (pick_entries_[i].name == wanted_name)
+                {
+                    pick_focus_ = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        pick_pos_.snap(static_cast<float>(pick_focus_));
+        reveal_pick();
+        pick_scroll_.position.snap(pick_scroll_.position.target);
+        update_pick_problem();
+        return true;
+    }
+
+    void reveal_pick()
+    {
+        if (pick_entries_.empty())
+        {
+            pick_scroll_.position.target = 0.0f;
+            return;
+        }
+        const float start = static_cast<float>(pick_focus_) * kPickRowH;
+        pick_scroll_.reveal(start, start + kPickRowH, kPickRowH * static_cast<float>(kPickRows),
+                            kPickRowH, kPickRowH * static_cast<float>(pick_entries_.size()));
+    }
+
+    void update_pick_problem()
+    {
+        std::vector<std::string> paths;
+        for (const Target &target : pick_sources_)
+            paths.push_back(target.path);
+        pick_problem_ = fsx::destination_problem(paths, pick_move_, pick_dir_);
+    }
+
+    void start_picker(bool move, const std::vector<Target> &sources, app::Feedback &feedback)
+    {
+        pick_move_ = move;
+        pick_sources_ = sources;
+        if (sources.size() == 1)
+            pick_what_ = sources[0].name;
+        else
+            pick_what_ = std::to_string(sources.size()) + " éléments";
+        if (load_picker_dir(cwd_, ""))
+        {
+            layer_ = Layer::picker;
+            feedback.play(audio::Cue::modal_open);
+        }
+    }
+
+    void update_picker(const InputFrame &input, app::Feedback &feedback)
+    {
+        const int count = static_cast<int>(pick_entries_.size());
+        if (input.nav == Direction::up || input.nav == Direction::down)
+        {
+            const int next = pick_focus_ + (input.nav == Direction::down ? 1 : -1);
+            if (next >= 0 && next < count)
+            {
+                pick_focus_ = next;
+                feedback.play(audio::Cue::focus,
+                              std::max(0.74f, 1.12f - 0.01f * static_cast<float>(next)));
+            }
+            else if (!input.nav_repeat)
+            {
+                refuse(feedback, 0.0f, input.nav == Direction::down ? 1.0f : -1.0f);
+            }
+        }
+        if (input.is_pressed(Action::north))
+        {
+            const std::string parent = fsx::parent_path(pick_dir_);
+            if (parent == pick_dir_)
+                refuse(feedback, 0.0f, -1.0f);
+            else if (load_picker_dir(parent, fsx::base_name(pick_dir_)))
+                feedback.play(audio::Cue::back);
+        }
+        else if (input.is_pressed(Action::confirm))
+        {
+            if (count == 0)
+                refuse(feedback, 0.0f, 1.0f);
+            else if (load_picker_dir(pick_entries_[static_cast<std::size_t>(pick_focus_)].path, ""))
+                feedback.play(audio::Cue::open);
+        }
+        else if (input.is_pressed(Action::west))
+        {
+            update_pick_problem();
+            if (!pick_problem_.empty())
+            {
+                deny(feedback);
+                show_toast(pick_problem_, kWarn);
+                return;
+            }
+            std::vector<std::string> paths;
+            for (const Target &target : pick_sources_)
+                paths.push_back(target.path);
+            if (!job_.start(pick_move_ ? fsx::JobType::move : fsx::JobType::copy, paths, pick_dir_))
+            {
+                deny(feedback);
+                return;
+            }
+            job_cancel_sent_ = false;
+            job_prog_ = job_.snapshot();
+            layer_ = Layer::progress;
+            feedback.play(audio::Cue::select);
+        }
+        else if (input.is_pressed(Action::back))
+        {
+            layer_ = Layer::none;
+            feedback.play(audio::Cue::modal_close);
+        }
+    }
+
+    // ---- progress ---------------------------------------------------------
+    void update_progress(const InputFrame &input, app::Feedback &feedback)
+    {
+        job_prog_ = job_.snapshot();
+        if (job_prog_.done)
+        {
+            finish_job(feedback);
+            return;
+        }
+        const bool cancel_pressed =
+            input.is_pressed(Action::confirm) || input.is_pressed(Action::back) ||
+            input.is_pressed(Action::menu);
+        if (cancel_pressed && !job_cancel_sent_)
+        {
+            job_cancel_sent_ = true;
+            job_.cancel();
+            feedback.play(audio::Cue::back);
+        }
+    }
+
+    void finish_job(app::Feedback &feedback)
+    {
+        const fsx::JobProgress progress = job_.snapshot();
+        job_.reap();
+        layer_ = Layer::none;
+        job_cancel_sent_ = false;
+        reload_current();
+        char text[256];
+        if (progress.cancelled)
+        {
+            if (progress.type == fsx::JobType::remove)
+                show_toast("Suppression interrompue.", kWarn);
+            else
+                show_toast("Opération annulée. Les éléments déjà traités sont conservés.", kWarn);
+            feedback.play(audio::Cue::back);
+            return;
+        }
+        if (progress.failed)
+        {
+            const std::string message =
+                progress.error.empty() ? "Opération impossible" : "Échec : " + progress.error;
+            show_toast(message, kDanger);
+            feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
+            return;
+        }
+        const std::string where = fsx::base_name(progress.destination);
+        if (progress.type == fsx::JobType::copy)
+        {
+            std::snprintf(text, sizeof(text), "Copié vers « %s »", where.c_str());
+            show_toast(text, kGreen);
+            feedback.play(audio::Cue::complete);
+        }
+        else if (progress.type == fsx::JobType::move)
+        {
+            std::snprintf(text, sizeof(text), "Déplacé vers « %s »", where.c_str());
+            show_toast(text, kGreen);
+            feedback.play(audio::Cue::complete);
+        }
+        else
+        {
+            show_toast("Suppression terminée", kGreen);
+            feedback.play(audio::Cue::erase, 0.95f);
+        }
+    }
+
+    // ---- delete confirmation ---------------------------------------------
+    void open_confirm(const std::vector<Target> &items, app::Feedback &feedback)
+    {
+        if (items.empty())
+            return;
+        confirm_targets_ = items;
+        if (items.size() == 1)
+        {
+            confirm_title_ = items[0].dir ? "Supprimer ce dossier ?" : "Supprimer ce fichier ?";
+            confirm_name_ = items[0].name;
+        }
+        else
+        {
+            confirm_title_ = "Supprimer " + std::to_string(items.size()) + " éléments ?";
+            confirm_name_ = items[0].name + " et " + std::to_string(items.size() - 1) +
+                            (items.size() == 2 ? " autre" : " autres");
+        }
+        confirm_body_ = "Cette action est définitive et ne peut pas être annulée.";
+        confirm_choice_ = 0;
+        confirm_pos_.snap(0.0f);
+        layer_ = Layer::confirm;
+        feedback.play(audio::Cue::modal_open);
+    }
+
+    void update_confirm(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (input.nav == Direction::left || input.nav == Direction::right)
+        {
+            const int next = input.nav == Direction::right ? 1 : 0;
+            if (next != confirm_choice_)
+            {
+                confirm_choice_ = next;
+                feedback.play(audio::Cue::focus, 1.0f, next == 1 ? 0.12f : -0.12f);
+            }
+            else if (!input.nav_repeat)
+            {
+                refuse(feedback, next == 1 ? 1.0f : -1.0f, 0.0f);
+            }
+        }
+        if (input.is_pressed(Action::confirm) && confirm_choice_ == 1)
+        {
+            std::vector<std::string> paths;
+            for (const Target &target : confirm_targets_)
+                paths.push_back(target.path);
+            if (paths.empty())
+            {
+                layer_ = Layer::none;
+                return;
+            }
+            if (!job_.start(fsx::JobType::remove, paths, "/"))
+            {
+                deny(feedback);
+                layer_ = Layer::none;
+                show_toast("Suppression impossible", kDanger);
+                return;
+            }
+            job_cancel_sent_ = false;
+            job_prog_ = job_.snapshot();
+            layer_ = Layer::progress;
+            feedback.play(audio::Cue::select);
+        }
+        else if (input.is_pressed(Action::confirm) || input.is_pressed(Action::back))
+        {
+            layer_ = Layer::none;
+            feedback.play(audio::Cue::modal_close);
+        }
+    }
+
+    // ---- details ----------------------------------------------------------
+    void open_details(const fsx::Entry &entry, app::Feedback &feedback)
+    {
+        details_entry_ = entry;
+        details_children_ = 0;
+        if (entry.dir)
+        {
+            std::vector<fsx::Entry> list;
+            std::string error;
+            if (fsx::list_dir(entry.path, list, error))
+                details_children_ = list.size();
+        }
+        layer_ = Layer::details;
+        feedback.play(audio::Cue::modal_open);
+    }
+
+    void update_details(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (input.is_pressed(Action::confirm) || input.is_pressed(Action::back))
+        {
+            layer_ = Layer::none;
+            feedback.play(audio::Cue::modal_close);
+        }
+    }
+
+    // ---- rename / new folder prompt --------------------------------------
+    void start_prompt(PromptKind kind, const std::string &target_path, const std::string &initial,
+                      app::Feedback &feedback)
+    {
+        prompt_kind_ = kind;
+        prompt_target_ = target_path;
+        if (kind == PromptKind::rename)
+        {
+            prompt_.set_title("Renommer");
+            prompt_.field.set_placeholder("Nouveau nom");
+        }
+        else
+        {
+            prompt_.set_title("Nouveau dossier");
+            prompt_.field.set_placeholder("Nom du dossier");
+        }
+        prompt_.field.set_error("");
+        prompt_.open(feedback, initial);
+        layer_ = Layer::prompt;
+    }
+
+    void update_prompt(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (!prompt_.is_open())
+        {
+            layer_ = Layer::none;
+            return;
+        }
+        if (input.is_pressed(Action::page_prev))
+        {
+            prompt_.field.clear();
+            feedback.play(audio::Cue::erase);
+            return;
+        }
+        const ui::Event event = prompt_.handle(input, feedback);
+        if (event == ui::Event::cancelled)
+        {
+            layer_ = Layer::none;
+            return;
+        }
+        if (event != ui::Event::activated)
+            return;
+        const std::string wanted = prompt_.text();
+        std::string out;
+        std::string error;
+        char text[300];
+        if (prompt_kind_ == PromptKind::rename)
+        {
+            if (wanted == fsx::base_name(prompt_target_))
+            {
+                layer_ = Layer::none;
+                feedback.play(audio::Cue::modal_close);
+                return;
+            }
+            if (!fsx::rename_entry(prompt_target_, wanted, out, error))
+            {
+                show_toast(error, kDanger);
+                feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
+                prompt_.open(feedback, wanted);
+                layer_ = Layer::prompt;
+                return;
+            }
+            layer_ = Layer::none;
+            reload_current(fsx::base_name(out));
+            std::snprintf(text, sizeof(text), "Renommé en « %s »", fsx::base_name(out).c_str());
+            show_toast(text, kGreen);
+            feedback.play(audio::Cue::complete);
+        }
+        else
+        {
+            if (!fsx::make_directory(cwd_, wanted, out, error))
+            {
+                show_toast(error, kDanger);
+                feedback.play(audio::Cue::error, 1.0f, 0.0f, 0.7f);
+                prompt_.open(feedback, wanted);
+                layer_ = Layer::prompt;
+                return;
+            }
+            layer_ = Layer::none;
+            reload_current(wanted);
+            std::snprintf(text, sizeof(text), "Dossier « %s » créé", wanted.c_str());
+            show_toast(text, kGreen);
+            feedback.play(audio::Cue::complete);
+        }
+    }
+
+    // ---- animation --------------------------------------------------------
+    float arrow_x(Sort sort) const
+    {
+        const ui::FontRef &font = context_.fonts.semibold;
+        switch (sort)
+        {
+        case Sort::name:
+            return kListX + kNameX + font.measure("NOM", 15, 3.0f) + 14;
+        case Sort::kind:
+            return kListX + kKindX + font.measure("TYPE", 15, 3.0f) + 14;
+        case Sort::size:
+            return kListX + kSizeX - font.measure("TAILLE", 15, 3.0f) - 16;
+        case Sort::date:
+            return kListX + kDateX - font.measure("DATE", 15, 3.0f) - 16;
+        }
+        return kListX;
+    }
+
+    void show_toast(std::string text, Color color)
+    {
+        toast_text_ = std::move(text);
+        toast_color_ = color;
+        toast_left_ = 3.6f;
+    }
+
+    float in(int index) const
+    {
+        return tween::stagger(age_, index, 0.05f, 0.45f);
+    }
+
+    float breath() const
+    {
+        return context_.settings.reduced_motion ? 0.5f : ui::breathe(clock_);
+    }
+
+    void advance(float dt)
+    {
+        const bool calm = context_.settings.reduced_motion;
+        highlight_y_.target = static_cast<float>(focus_) * kRowH;
+        highlight_y_.update(dt, calm ? 40.0f : 18.0f);
+        reveal_focus();
+        scroll_.update(dt, calm ? 40.0f : 15.0f);
+        nudge_.update(dt, 9.0f);
+
+        for (int i = 1; i < kLayers; ++i)
+        {
+            fx_[i].target = static_cast<int>(layer_) == i ? 1.0f : 0.0f;
+            fx_[i].update(dt, calm ? 40.0f : 16.0f);
+        }
+        dim_.target = layer_ == Layer::none ? 0.0f : (layer_ == Layer::menu ? 0.5f : 1.0f);
+        dim_.update(dt, calm ? 40.0f : 13.0f);
+        menu_pos_.target = static_cast<float>(menu_item_);
+        menu_pos_.update(dt, 24.0f);
+        pick_pos_.target = static_cast<float>(pick_focus_);
+        pick_pos_.update(dt, 22.0f);
+        if (!pick_entries_.empty())
+            reveal_pick();
+        pick_scroll_.update(dt, 15.0f);
+        confirm_pos_.target = static_cast<float>(confirm_choice_);
+        confirm_pos_.update(dt, 22.0f);
+
+        int count = 0;
+        std::uint64_t bytes = 0;
+        for (const fsx::Entry &entry : entries_)
+        {
+            if (!entry.selected)
+                continue;
+            ++count;
+            if (!entry.dir)
+                bytes += entry.size;
+        }
+        if (count > 0)
+        {
+            bar_count_ = count;
+            bar_bytes_ = bytes;
+        }
+        bar_.target = count > 0 ? 1.0f : 0.0f;
+        bar_.update(dt, calm ? 40.0f : 14.0f);
+
+        if (toast_left_ > 0.0f)
+            toast_left_ -= dt;
+        toast_.target = toast_left_ > 0.0f ? 1.0f : 0.0f;
+        toast_.update(dt, calm ? 40.0f : 13.0f);
+
+        const float target_used =
+            space_.ok && space_.total > 0
+                ? static_cast<float>(static_cast<double>(space_.total - space_.free) /
+                                     static_cast<double>(space_.total))
+                : 0.0f;
+        gauge_fx_.target = target_used;
+        gauge_fx_.update(dt, 5.0f);
+        space_timer_ -= dt;
+        if (space_timer_ <= 0.0f)
+            refresh_space();
+        arrow_x_.target = arrow_x(sort_);
+        arrow_x_.update(dt, calm ? 40.0f : 16.0f);
+        prompt_.update(dt);
+    }
+
+    // ---- drawing: screen --------------------------------------------------
+    void draw_top(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        char text[160];
+        const float enter = in(0);
+        list.push_opacity(enter);
+        list.push_transform(1.0f, 0, 0, 0, -12.0f * (1.0f - enter));
+
+        std::vector<std::string> segments;
+        const int here = current_place();
+        if (here >= 0 && fsx::is_inside(cwd_, places_[static_cast<std::size_t>(here)].path))
+        {
+            segments.push_back(places_[static_cast<std::size_t>(here)].name);
+            const std::string base = places_[static_cast<std::size_t>(here)].path;
+            std::string rest = cwd_.substr(std::min(base.size(), cwd_.size()));
+            std::size_t at = 0;
+            while (at < rest.size())
+            {
+                while (at < rest.size() && rest[at] == '/')
+                    ++at;
+                const std::size_t end = rest.find('/', at);
+                if (end > at)
+                    segments.push_back(rest.substr(at, end - at));
+                at = end == std::string::npos ? rest.size() : end;
+            }
+        }
+        else
+        {
+            segments.push_back("/");
+            const std::string &path = cwd_;
+            std::size_t at = 0;
+            while (at < path.size())
+            {
+                while (at < path.size() && path[at] == '/')
+                    ++at;
+                const std::size_t end = path.find('/', at);
+                if (end > at)
+                    segments.push_back(path.substr(at, end - at));
+                at = end == std::string::npos ? path.size() : end;
+            }
+        }
+        if (segments.size() > 5)
+        {
+            std::vector<std::string> short_path;
+            short_path.push_back(segments.front());
+            short_path.push_back("…");
+            for (std::size_t i = segments.size() - 3; i < segments.size(); ++i)
+                short_path.push_back(segments[i]);
+            segments = std::move(short_path);
+        }
+        float x = kMargin;
+        for (std::size_t i = 0; i < segments.size(); ++i)
+        {
+            if (i > 0)
+                draw_chevron(list, x + 20, 97, 14, kInk.with_alpha(0.35f));
+            const float left = i == 0 ? x : x + 40;
+            const bool last = i + 1 == segments.size();
+            const float width = fit_text(list, last ? fonts.semibold : fonts.regular, segments[i],
+                                         left, 108, last ? 30.0f : 28.0f,
+                                         kInk.with_alpha(last ? 1.0f : 0.7f), 300.0f);
+            x = left + width;
+            if (x > kRight - 140.0f)
+                break;
+        }
+
+        std::snprintf(text, sizeof(text), "%d %s · %s",
+                      static_cast<int>(entries_.size()),
+                      entries_.size() == 1 ? "élément" : "éléments",
+                      kSortWords[static_cast<int>(sort_)]);
+        ui::text(list, fonts.regular, text, kMargin, 144, 20, kInk.with_alpha(0.5f));
+        list.pop_transform();
+        list.pop_opacity();
+
+        draw_gauge(list);
+        list.rounded_rect({kMargin, 164, kRight - kMargin, 1}, 0, kWhite.with_alpha(0.09f * enter));
+    }
+
+    void draw_gauge(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const int here = current_place();
+        const std::string label = here >= 0 ? places_[static_cast<std::size_t>(here)].name : "Disque";
+        char text[96];
+        char size[32];
+        const float enter = in(1);
+        list.push_opacity(enter);
+        const std::string heading = fonts.semibold.font->fit(ui::upper(label), 15, 220.0f);
+        ui::text(list, fonts.semibold, heading, kPreviewX, 98, 15, kInk.with_alpha(0.55f),
+                 gfx::Align::left, 1.5f);
+        if (space_.ok)
+        {
+            format_size(space_.free, size, sizeof(size));
+            std::snprintf(text, sizeof(text), "%s libres", size);
+            ui::text(list, fonts.mono, text, kRight, 98, kMonoSize, kInk.with_alpha(0.9f),
+                     gfx::Align::right);
+        }
+        else
+        {
+            ui::text(list, fonts.mono, "Espace inconnu", kRight, 98, kMonoSize,
+                     kInk.with_alpha(0.55f), gfx::Align::right);
+        }
+        const Rect bar{kPreviewX, 116, kPreviewW, 10};
+        list.rounded_rect(bar, 5, kWhite.with_alpha(0.08f));
+        const float used = tween::clamp01(gauge_fx_.value);
+        if (space_.ok && used > 0.001f)
+        {
+            const Rect part{bar.x, bar.y, std::max(6.0f, bar.w * used * enter), bar.h};
+            list.glow(part, 3, 10, kAccent.with_alpha(0.35f));
+            list.rounded_rect(part, 3, kAccent.with_alpha(0.9f));
+        }
+        list.circle(kPreviewX + 6, 144, 5, kAccent);
+        if (space_.ok)
+        {
+            format_size(space_.total - space_.free, size, sizeof(size));
+            char total[32];
+            format_size(space_.total, total, sizeof(total));
+            std::snprintf(text, sizeof(text), "Utilisé %s · %d%% sur %s", size,
+                          static_cast<int>(tween::clamp01(gauge_fx_.value) * 100.0f + 0.5f), total);
+        }
+        else
+        {
+            std::snprintf(text, sizeof(text), "Espace indisponible");
+        }
+        ui::text(list, fonts.regular, text, kPreviewX + 20, 151, 20, kInk.with_alpha(0.6f));
+        list.pop_opacity();
+    }
+
+    void draw_rail(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const int count = static_cast<int>(places_.size());
+        const float enter = in(2);
+        list.push_opacity(enter);
+        list.push_transform(1.0f, 0, 0, -18.0f * (1.0f - enter), 0);
+        ui::text(list, fonts.semibold, "EMPLACEMENTS", kRailX + 14, kHeaderY, 15,
+                 kInk.with_alpha(0.5f), gfx::Align::left, 3.0f);
+
+        const float active = zone_ == Zone::rail && layer_ == Layer::none ? 1.0f : 0.0f;
+        const int here = current_place();
+        for (int i = 0; i < count && i < kRows; ++i)
+        {
+            const Rect r{kRailX, kListTop + static_cast<float>(i) * kRowH, kRailW, kRowH};
+            const fsx::Place &place = places_[static_cast<std::size_t>(i)];
+            const bool focused = zone_ == Zone::rail && layer_ == Layer::none && i == place_;
+            const bool current = i == here;
+            const float cy = r.cy();
+            if (focused)
+            {
+                Rect ring = r.inset(3);
+                ring.x += ui::shake(nudge_.value, clock_, 10.0f) * nudge_x_;
+                ring.y += ui::shake(nudge_.value, clock_, 6.0f) * nudge_y_;
+                list.glow(ring, kRadius, 12, kAccent.with_alpha(0.16f + 0.08f * breath()));
+                list.bordered_rect(ring, kRadius, kAccent.with_alpha(0.16f), 2, kAccent);
+            }
+            else if (current)
+            {
+                list.rounded_rect({r.x + 3, cy - 11, 3, 22}, 1.5f,
+                                  kAccent.with_alpha(active > 0.5f ? 1.0f : 0.45f));
+            }
+            const Color tint = current || focused ? kAccent : kInk.with_alpha(0.6f);
+            if (place.drive)
+                draw_drive(list, place.removable, r.x + 34, cy, 26, tint);
+            else
+                draw_icon(list, fsx::Kind::folder, r.x + 34, cy, 26);
+            fit_text(list, current || focused ? fonts.semibold : fonts.regular, place.name,
+                     r.x + 62, cy + kNameSize * 0.35f, kNameSize,
+                     kInk.with_alpha(current || focused ? 1.0f : 0.72f), kRailW - 72);
+        }
+        list.pop_transform();
+        list.pop_opacity();
+        list.rounded_rect({kListX - 16, kListTop - 36, 1, kListH + 36}, 0,
+                          kWhite.with_alpha(0.07f * enter));
+    }
+
+    void draw_list(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const float enter = in(2);
+        list.push_opacity(enter);
+        const auto caption = [&](const char *label, float x, gfx::Align align, Sort sort)
+        {
+            const bool sorted = sort_ == sort;
+            ui::text(list, fonts.semibold, label, kListX + x, kHeaderY, 15,
+                     sorted ? kAccent : kInk.with_alpha(0.5f), align, 3.0f);
+        };
+        caption("NOM", kNameX, gfx::Align::left, Sort::name);
+        caption("TYPE", kKindX, gfx::Align::left, Sort::kind);
+        caption("TAILLE", kSizeX, gfx::Align::right, Sort::size);
+        caption("DATE", kDateX, gfx::Align::right, Sort::date);
+        const bool descending = sort_ == Sort::size || sort_ == Sort::date;
+        list.triangle({arrow_x_.value - 5, kHeaderY - 13, 10, 10}, kAccent, 0.0f,
+                      descending ? 3.1415927f : 0.0f);
+        list.rounded_rect({kListX, kListTop - 1, kListW, 1}, 0, kWhite.with_alpha(0.09f));
+        list.pop_opacity();
+
+        list.push_clip({kListX - 10, kListTop, kListW + 20, kListH});
+        if (entries_.empty())
+        {
+            const float cx = kListX + kListW * 0.5f;
+            const float appear = in(4);
+            list.push_opacity(appear);
+            list.ring(cx, kListTop + 236, 84, 1.5f, kWhite.with_alpha(0.08f));
+            list.push_opacity(0.55f);
+            draw_icon(list, fsx::Kind::folder, cx, kListTop + 236, 76);
+            list.pop_opacity();
+            ui::text(list, fonts.semibold, "Ce dossier est vide", cx, kListTop + 380, 28, kInk,
+                     gfx::Align::center);
+            ui::text(list, fonts.regular, "Options pour créer un dossier ici.", cx,
+                     kListTop + 420, 22, kInk.with_alpha(0.55f), gfx::Align::center);
+            list.pop_opacity();
+        }
+        else
+        {
+            const float scroll = scroll_.offset();
+            const int focus = std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1);
+            Rect ring{kListX, kListTop + highlight_y_.value * kRowH - scroll, kListW, kRowH};
+            if (zone_ == Zone::list && layer_ == Layer::none)
+            {
+                ring.x += ui::shake(nudge_.value, clock_, 10.0f) * nudge_x_;
+                ring.y += ui::shake(nudge_.value, clock_, 6.0f) * nudge_y_;
+            }
+            ring = ring.inset(3);
+            list.shadow({ring.x, ring.y + 6, ring.w, ring.h}, kRadius, 18,
+                        Color::rgb(0x000000, 0.35f));
+            list.glow(ring, kRadius, 12, kAccent.with_alpha(0.14f + 0.08f * breath()));
+            list.bordered_rect(ring, kRadius,
+                               gfx::mix(kWhite.with_alpha(0.05f), kAccent.with_alpha(0.17f), 1.0f),
+                               2, kAccent);
+
+            for (std::size_t i = 0; i < entries_.size(); ++i)
+            {
+                const fsx::Entry &row = entries_[i];
+                const float y = kListTop + static_cast<float>(i) * kRowH - scroll;
+                if (y > kListTop + kListH || y + kRowH < kListTop)
+                    continue;
+                const float cy = y + kRowH * 0.5f;
+                const bool focused = static_cast<int>(i) == focus;
+                const float shift = row.selected ? kCheckShift : 0.0f;
+                const Rect body{kListX + 3, y + 3, kListW - 6, kRowH - 6};
+                if (row.selected)
+                    list.rounded_rect(body, kRadius, kAccent.with_alpha(0.11f));
+                if (!focused)
+                    list.rounded_rect({kListX + 14, y + kRowH - 0.5f, kListW - 28, 1}, 0,
+                                      kWhite.with_alpha(0.045f));
+                if (row.selected)
+                    draw_check(list, kListX + 24, cy, 11.0f, kAccent, kGraphite);
+                draw_icon(list, row.kind, kListX + kIconX + shift, cy, 30);
+                const float strength = focused ? 1.0f : 0.86f;
+                fit_text(list, fonts.regular, row.name, kListX + kNameX + shift,
+                         cy + kNameSize * 0.35f, kNameSize,
+                         gfx::mix(kInk, kAccent, row.selected ? 0.35f : 0.0f)
+                             .with_alpha(strength),
+                         kNameW - shift - 12.0f);
+                ui::text(list, fonts.regular, label_of(row.kind), kListX + kKindX, cy + 7, 20,
+                         kInk.with_alpha(0.5f * strength));
+                char value[48];
+                if (row.dir)
+                    std::snprintf(value, sizeof(value), "—");
+                else
+                    format_size(row.size, value, sizeof(value));
+                ui::text(list, fonts.mono, value, kListX + kSizeX, cy + 7, kMonoSize,
+                         kInk.with_alpha((row.dir ? 0.35f : 0.86f) * strength),
+                         gfx::Align::right);
+                format_date(row.mtime, value, sizeof(value));
+                ui::text(list, fonts.mono, value, kListX + kDateX, cy + 7, kMonoSize,
+                         kInk.with_alpha(0.62f * strength), gfx::Align::right);
+            }
+        }
+        list.pop_clip();
+
+        const float content = static_cast<float>(entries_.size()) * kRowH;
+        if (content > kListH)
+        {
+            const Rect track{kListX + kListW + 6, kListTop + 4, 3, kListH - 8};
+            const float size = std::max(40.0f, track.h * kListH / content);
+            const float at = scroll_.offset() / (content - kListH);
+            list.rounded_rect(track, 1.5f, kWhite.with_alpha(0.07f * enter));
+            list.rounded_rect({track.x, track.y + (track.h - size) * tween::clamp01(at), 3, size},
+                              1.5f, kInk.with_alpha(0.4f * enter));
+        }
+    }
+
+    void draw_art(gfx::DrawList &list, const fsx::Entry &entry, const Rect &r) const
+    {
+        const Color tint = tint_of(entry.kind);
+        list.gradient_rect(r, 14, tint.with_alpha(0.12f), tint.with_alpha(0.03f));
+        draw_icon(list, entry.kind, r.cx(), r.cy(), std::min(120.0f, r.h * 0.5f));
+        list.bordered_rect(r, 14, kClear, 1.5f, kWhite.with_alpha(0.12f));
+    }
+
+    void draw_preview_item(gfx::DrawList &list, const fsx::Entry &entry, float alpha) const
+    {
+        if (alpha <= 0.01f)
+            return;
+        const ui::Fonts &fonts = context_.fonts;
+        const float x = kPreviewX;
+        char value[96];
+        list.push_opacity(alpha);
+        const Rect art{x, kListTop - 36, kPreviewW, 261};
+        draw_art(list, entry, art);
+        ui::text(list, fonts.semibold, ui::upper(label_of(entry.kind)), x, 488, 15,
+                 tint_of(entry.kind), gfx::Align::left, 3.0f);
+        const float after =
+            ui::paragraph(list, fonts.semibold, entry.name, x, 528, 28, kPreviewW, 36, kInk, 2);
+        float y = after - 20.0f;
+        const float w = kPreviewW;
+        const auto fact = [&](const char *label, const std::string &text, const ui::FontRef &font)
+        {
+            ui::text(list, fonts.regular, label, x, y + 30, 20, kInk.with_alpha(0.5f));
+            fit_text(list, font, text, x + w, y + 30, kMonoSize, kInk.with_alpha(0.92f), w - 120,
+                     gfx::Align::right);
+            list.rounded_rect({x, y + 45.5f, w, 1}, 0, kWhite.with_alpha(0.07f));
+            y += 46.0f;
+        };
+        if (entry.dir)
+        {
+            fact("Type", "Dossier", fonts.mono);
+        }
+        else
+        {
+            format_size(entry.size, value, sizeof(value));
+            fact("Taille", value, fonts.mono);
+        }
+        format_datetime(entry.mtime, value, sizeof(value));
+        fact("Modifié", value, fonts.mono);
+        fact("Dans", parent_display(entry.path), fonts.regular);
+        list.pop_opacity();
+    }
+
+    std::string parent_display(const std::string &path) const
+    {
+        const std::string parent = fsx::parent_path(path);
+        const int place = place_of(parent);
+        if (place >= 0)
+        {
+            std::string rest = parent.substr(std::min(places_[static_cast<std::size_t>(place)].path.size(),
+                                                      parent.size()));
+            return rest.empty() ? places_[static_cast<std::size_t>(place)].name
+                                : places_[static_cast<std::size_t>(place)].name + " / " + rest;
+        }
+        return parent;
+    }
+
+    void draw_preview(gfx::DrawList &list) const
+    {
+        const float enter = in(4);
+        list.rounded_rect({kPreviewX - 16, kListTop - 36, 1, kListH + 36}, 0,
+                          kWhite.with_alpha(0.07f * enter));
+        list.push_opacity(enter);
+        if (!entries_.empty())
+        {
+            const int focus = std::clamp(focus_, 0, static_cast<int>(entries_.size()) - 1);
+            draw_preview_item(list, entries_[static_cast<std::size_t>(focus)], 1.0f);
+        }
+        else
+        {
+            fsx::Entry folder = cwd_info_;
+            folder.kind = fsx::Kind::folder;
+            folder.dir = true;
+            draw_preview_item(list, folder, 1.0f);
+        }
+        list.pop_opacity();
+    }
+
+    void draw_selection_bar(gfx::DrawList &list) const
+    {
+        const float t = bar_.value;
+        if (t <= 0.01f)
+            return;
+        const ui::Fonts &fonts = context_.fonts;
+        char text[64];
+        char size[32];
+        const Rect bar{kListX, kBarY + 90.0f * (1.0f - t), kListW, 60};
+        list.push_opacity(tween::clamp01(t * 1.5f));
+        list.shadow({bar.x, bar.y + 10, bar.w, bar.h}, 16, 26, Color::rgb(0x000000, 0.5f));
+        list.rounded_rect(bar, 16, Color::rgb(0x202a38));
+        list.bordered_rect(bar, 16, kClear, 1.5f, kAccent.with_alpha(0.55f));
+        draw_check(list, bar.x + 34, bar.cy(), 13, kAccent, kGraphite);
+        std::snprintf(text, sizeof(text), "%d sélectionné%s", bar_count_,
+                      bar_count_ > 1 ? "s" : "");
+        float x = bar.x + 60;
+        x += ui::text(list, fonts.semibold, text, x, bar.cy() + 9, 24, kInk);
+        if (bar_bytes_ > 0)
+        {
+            list.rounded_rect({x + 16, bar.cy() - 11, 1, 22}, 0, kWhite.with_alpha(0.2f));
+            format_size(bar_bytes_, size, sizeof(size));
+            ui::text(list, fonts.mono, size, x + 34, bar.cy() + 8, 22, kInk.with_alpha(0.9f));
+        }
+        ui::HintLayout layout;
+        layout.size = 32;
+        layout.text_size = 22;
+        layout.cy = bar.cy();
+        layout.item_gap = 30;
+        const ui::Hint hints[] = {{ui::Button::options, "Actions"},
+                                  {ui::Button::back, "Effacer"}};
+        ui::draw_hints(list, fonts, ui::GlyphStyle::dark(context_.settings.swap_confirm), hints, 2,
+                       bar.x + bar.w - 24, true, layout);
+        list.pop_opacity();
+    }
+
+    // ---- drawing: overlays ------------------------------------------------
+    void push_layer(gfx::DrawList &list, Layer layer, const Rect &panel) const
+    {
+        const float t = fx_[static_cast<int>(layer)].value;
+        const bool calm = context_.settings.reduced_motion;
+        list.push_opacity(tween::clamp01(t * 1.5f));
+        list.push_transform(calm ? 1.0f : 0.95f + 0.05f * t, panel.cx(), panel.cy(), 0,
+                            calm ? 0.0f : 16.0f * (1.0f - t));
+    }
+
+    static void pop_layer(gfx::DrawList &list)
+    {
+        list.pop_transform();
+        list.pop_opacity();
+    }
+
+    float layer_nudge(Layer layer, bool horizontal) const
+    {
+        if (layer_ != layer)
+            return 0.0f;
+        return ui::shake(nudge_.value, clock_, horizontal ? 10.0f : 6.0f) *
+               (horizontal ? nudge_x_ : nudge_y_);
+    }
+
+    void draw_menu(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const Rect panel = menu_rect();
+        const float t = fx_[static_cast<int>(Layer::menu)].value;
+        const bool calm = context_.settings.reduced_motion;
+        const float tip_y = std::clamp(menu_cy_, panel.y + 26, panel.y + panel.h - 26);
+        list.push_opacity(tween::clamp01(t * 1.6f));
+        list.push_transform(calm ? 1.0f : 0.9f + 0.1f * t, panel.x - 10, tip_y, 0, 0);
+        glass_panel(list, glass, panel, 16);
+        list.triangle({panel.x - 16, tip_y - 11, 22, 22}, Color::rgb(0x1e232b), 0.0f, -1.5708f);
+        list.rounded_rect({panel.x - 1, tip_y - 10, 3, 20}, 0, Color::rgb(0x1e232b));
+        list.line(panel.x - 15, tip_y, panel.x, tip_y - 10.5f, 1.5f, kWhite.with_alpha(0.16f));
+        list.line(panel.x - 15, tip_y, panel.x, tip_y + 10.5f, 1.5f, kWhite.with_alpha(0.16f));
+
+        const bool blocked = !menu_enabled(menu_item_);
+        if (blocked)
+        {
+            const char *why = "Un élément à la fois";
+            if (menu_targets_.size() == 1 && menu_item_ == kOpen)
+                why = "Dossier uniquement";
+            ui::text(list, fonts.regular, why, panel.x + 20, panel.y + kMenuPad + 28, 20, kWarn);
+        }
+        else
+        {
+            fit_text(list, fonts.regular, menu_title_, panel.x + 20, panel.y + kMenuPad + 28, 20,
+                     kInk.with_alpha(0.55f), kMenuW - 40);
+        }
+        list.rounded_rect({panel.x + 12, panel.y + kMenuPad + kMenuHead - 6, panel.w - 24, 1}, 0,
+                          kWhite.with_alpha(0.1f));
+
+        const float top = panel.y + kMenuPad + kMenuHead;
+        Rect ring{panel.x + 8, top + menu_pos_.value * kMenuItemH + 2, panel.w - 16,
+                  kMenuItemH - 4};
+        ring.x += layer_nudge(Layer::menu, true);
+        ring.y += layer_nudge(Layer::menu, false);
+        list.rounded_rect(ring, kRadius, blocked ? kWhite.with_alpha(0.1f) : kAccent);
+        for (int i = 0; i < kMenuItems; ++i)
+        {
+            const float cy = top + (static_cast<float>(i) + 0.5f) * kMenuItemH;
+            const bool focused = i == menu_item_;
+            const bool enabled = menu_enabled(i);
+            Color ink = i == kDelete ? kDanger : kInk;
+            if (focused && enabled)
+                ink = Color::rgb(0x0b1220);
+            ui::text(list, focused ? fonts.semibold : fonts.regular, kMenuLabels[i], panel.x + 24,
+                     cy + 24 * 0.35f, 23, ink.with_alpha(enabled ? 1.0f : 0.32f));
+        }
+        list.pop_transform();
+        list.pop_opacity();
+    }
+
+    void draw_picker(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const float view = kPickRowH * static_cast<float>(kPickRows);
+        const Rect panel{560, 200, 800, 650};
+        char text[128];
+        char size[32];
+        push_layer(list, Layer::picker, panel);
+        glass_panel(list, glass, panel, kDialogRadius);
+        ui::text(list, fonts.semibold, pick_move_ ? "DÉPLACER VERS" : "COPIER VERS", panel.x + 40,
+                 panel.y + 54, 15, kAccent, gfx::Align::left, 3.0f);
+        fit_text(list, fonts.semibold, pick_what_, panel.x + 40, panel.y + 94, 26, kInk, 520);
+        if (pick_sources_.size() > 1)
+            ui::text(list, fonts.mono, std::to_string(pick_sources_.size()) + " éléments",
+                     panel.x + panel.w - 40, panel.y + 94, kMonoSize, kInk.with_alpha(0.6f),
+                     gfx::Align::right);
+        fit_text(list, fonts.regular, pick_dir_, panel.x + 40, panel.y + 132, 21,
+                 kInk.with_alpha(0.6f), panel.w - 80);
+        const float top = panel.y + 154;
+        list.rounded_rect({panel.x + 24, top - 1, panel.w - 48, 1}, 0, kWhite.with_alpha(0.1f));
+        list.rounded_rect({panel.x + 24, top + view, panel.w - 48, 1}, 0, kWhite.with_alpha(0.1f));
+
+        list.push_clip({panel.x + 16, top, panel.w - 32, view});
+        if (pick_entries_.empty())
+        {
+            ui::text(list, fonts.regular, "Aucun sous-dossier", panel.x + panel.w * 0.5f,
+                     top + view * 0.5f, 24, kInk.with_alpha(0.5f), gfx::Align::center);
+        }
+        else
+        {
+            const float scroll = pick_scroll_.offset();
+            Rect ring{panel.x + 24, top + pick_pos_.value * kPickRowH - scroll + 2, panel.w - 48,
+                      kPickRowH - 4};
+            ring.x += layer_nudge(Layer::picker, true);
+            ring.y += layer_nudge(Layer::picker, false);
+            list.bordered_rect(ring, kRadius, kAccent.with_alpha(0.16f), 2, kAccent);
+            for (std::size_t i = 0; i < pick_entries_.size(); ++i)
+            {
+                const float y = top + static_cast<float>(i) * kPickRowH - scroll;
+                if (y > top + view || y + kPickRowH < top)
+                    continue;
+                const float cy = y + kPickRowH * 0.5f;
+                const bool focused = static_cast<int>(i) == pick_focus_;
+                draw_icon(list, fsx::Kind::folder, panel.x + 54, cy, 26);
+                fit_text(list, focused ? fonts.semibold : fonts.regular, pick_entries_[i].name,
+                         panel.x + 80, cy + 24 * 0.35f, 24, kInk, panel.w - 160);
+            }
+        }
+        list.pop_clip();
+        const float content = kPickRowH * static_cast<float>(pick_entries_.size());
+        if (content > view)
+        {
+            const Rect track{panel.x + panel.w - 14, top + 4, 3, view - 8};
+            const float size = std::max(40.0f, track.h * view / content);
+            const float at = tween::clamp01(pick_scroll_.offset() / (content - view));
+            list.rounded_rect(track, 1.5f, kWhite.with_alpha(0.07f));
+            list.rounded_rect({track.x, track.y + (track.h - size) * at, 3, size}, 1.5f,
+                              kInk.with_alpha(0.4f));
+        }
+        const float foot = top + view + 46.0f;
+        if (!pick_problem_.empty())
+        {
+            fit_text(list, fonts.regular, pick_problem_, panel.x + 40, foot, 21, kWarn,
+                     panel.w - 80);
+        }
+        else
+        {
+            const fsx::SpaceInfo info = fsx::space_info(pick_dir_);
+            ui::text(list, fonts.regular, "Espace libre", panel.x + 40, foot, 21,
+                     kInk.with_alpha(0.55f));
+            if (info.ok)
+            {
+                format_size(info.free, size, sizeof(size));
+                std::snprintf(text, sizeof(text), "%s", size);
+            }
+            else
+            {
+                std::snprintf(text, sizeof(text), "—");
+            }
+            ui::text(list, fonts.mono, text, panel.x + panel.w - 40, foot, kMonoSize,
+                     kInk.with_alpha(0.9f), gfx::Align::right);
+        }
+        pop_layer(list);
+    }
+
+    void draw_progress(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const Rect panel{540, 350, 840, 364};
+        char text[160];
+        char size[48];
+        push_layer(list, Layer::progress, panel);
+        glass_panel(list, glass, panel, kDialogRadius);
+        const float x = panel.x + 44;
+        const float w = panel.w - 88;
+        const fsx::JobProgress &p = job_prog_;
+        fit_text(list, fonts.semibold, p.title.empty() ? "Opération en cours" : p.title, x,
+                 panel.y + 66, 30, kInk, w);
+        if (p.type == fsx::JobType::remove)
+        {
+            ui::text(list, fonts.regular, "Suppression définitive", x, panel.y + 100, 22,
+                     kDanger.with_alpha(0.85f));
+        }
+        else
+        {
+            fit_text(list, fonts.regular, "vers " + p.destination, x, panel.y + 100, 22,
+                     kInk.with_alpha(0.55f), w);
+        }
+        if (!p.current.empty())
+            fit_text(list, fonts.regular, p.current, x, panel.y + 134, 21,
+                     kInk.with_alpha(0.72f), w);
+
+        float progress = 0.0f;
+        if (p.bytes_total > 0)
+            progress = static_cast<float>(static_cast<double>(p.bytes_done) /
+                                          static_cast<double>(p.bytes_total));
+        else if (p.items_total > 0)
+            progress = static_cast<float>(static_cast<double>(p.items_done) /
+                                          static_cast<double>(p.items_total));
+        progress = tween::clamp01(progress);
+
+        const Rect bar{x, panel.y + 168, w, 12};
+        list.rounded_rect(bar, 6, kWhite.with_alpha(0.1f));
+        const Rect fill{bar.x, bar.y, std::max(12.0f, bar.w * progress), bar.h};
+        list.glow(fill, 6, 10, kAccent.with_alpha(0.3f));
+        list.gradient_rect_h(fill, 6, Color::rgb(0x3b86e8), kAccent);
+        if (!context_.settings.reduced_motion && fill.w > 60.0f)
+        {
+            const float sheen = fill.x + std::fmod(clock_ * 420.0f, fill.w + 120.0f) - 60.0f;
+            list.push_clip(fill);
+            list.gradient_rect_h({sheen, fill.y, 60, fill.h}, 0, kWhite.with_alpha(0.0f),
+                                 kWhite.with_alpha(0.4f));
+            list.pop_clip();
+        }
+
+        if (p.bytes_total > 0)
+        {
+            format_size(p.bytes_done, size, sizeof(size));
+            char total[32];
+            format_size(p.bytes_total, total, sizeof(total));
+            std::snprintf(text, sizeof(text), "%s / %s", size, total);
+        }
+        else
+        {
+            std::snprintf(text, sizeof(text), "%llu / %llu éléments",
+                          static_cast<unsigned long long>(p.items_done),
+                          static_cast<unsigned long long>(p.items_total));
+        }
+        ui::text(list, fonts.mono, text, x, panel.y + 212, kMonoSize, kInk.with_alpha(0.8f));
+        std::snprintf(text, sizeof(text), "%d%%",
+                      static_cast<int>(progress * 100.0f + 0.001f));
+        ui::text(list, fonts.mono, text, bar.cx(), panel.y + 212, kMonoSize, kAccent,
+                 gfx::Align::center);
+        std::snprintf(text, sizeof(text), "%llu / %llu",
+                      static_cast<unsigned long long>(p.items_done),
+                      static_cast<unsigned long long>(p.items_total));
+        ui::text(list, fonts.mono, text, x + w, panel.y + 212, kMonoSize, kInk.with_alpha(0.7f),
+                 gfx::Align::right);
+
+        const Rect cancel{panel.cx() - 110, panel.y + 260, 220, 56};
+        list.glow(cancel, kRadius + 4, 12, kAccent.with_alpha(0.14f + 0.08f * breath()));
+        list.bordered_rect(cancel, kRadius + 4, kAccent.with_alpha(0.16f), 2, kAccent);
+        ui::text(list, fonts.semibold, job_cancel_sent_ ? "Annulation..." : "Annuler", cancel.cx(),
+                 cancel.cy() + 9, 24, kInk, gfx::Align::center);
+        pop_layer(list);
+    }
+
+    void draw_confirm(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const Rect panel{580, 390, 760, 300};
+        push_layer(list, Layer::confirm, panel);
+        glass_panel(list, glass, panel, kDialogRadius);
+        const float cx = panel.x + 78;
+        const float cy = panel.y + 100;
+        list.circle(cx, cy, 34, kDanger.with_alpha(0.14f));
+        list.bordered_rect({cx - 12, cy - 9, 24, 26}, 4, kClear, 2.5f, kDanger);
+        list.line(cx - 17, cy - 13, cx + 17, cy - 13, 2.5f, kDanger);
+        list.line(cx - 5, cy - 18, cx + 5, cy - 18, 2.5f, kDanger);
+        list.line(cx - 4, cy - 2, cx - 4, cy + 10, 2.0f, kDanger);
+        list.line(cx + 4, cy - 2, cx + 4, cy + 10, 2.0f, kDanger);
+
+        const float x = panel.x + 132;
+        const float w = panel.w - 132 - 44;
+        ui::text(list, fonts.semibold, confirm_title_, x, panel.y + 74, 30, kInk);
+        fit_text(list, fonts.regular, confirm_name_, x, panel.y + 114, 24, kInk.with_alpha(0.9f),
+                 w);
+        fit_text(list, fonts.regular, confirm_body_, x, panel.y + 150, 22, kInk.with_alpha(0.55f),
+                 w);
+
+        const float bw = (panel.w - 88 - 20) * 0.5f;
+        const Rect left{panel.x + 44, panel.y + 196, bw, 60};
+        const Rect right{left.x + bw + 20, left.y, bw, 60};
+        const float at = confirm_pos_.value;
+        Rect ring{left.x + (right.x - left.x) * at, left.y, bw, 60};
+        ring.x += layer_nudge(Layer::confirm, true);
+        const Color hot = gfx::mix(kAccent, kDanger, tween::clamp01(at));
+        list.bordered_rect(left, kRadius + 4, kWhite.with_alpha(0.05f), 1.5f,
+                           kWhite.with_alpha(0.16f));
+        list.bordered_rect(right, kRadius + 4, kWhite.with_alpha(0.05f), 1.5f,
+                           kWhite.with_alpha(0.16f));
+        list.glow(ring, kRadius + 4, 14, hot.with_alpha(0.3f));
+        list.rounded_rect(ring, kRadius + 4, hot);
+        const Color dark = Color::rgb(0x0b1220);
+        ui::text(list, fonts.semibold, "Annuler", left.cx(), left.cy() + 9, 26,
+                 confirm_choice_ == 0 ? dark : kInk, gfx::Align::center);
+        ui::text(list, fonts.semibold, "Supprimer", right.cx(), right.cy() + 9, 26,
+                 confirm_choice_ == 1 ? dark : kDanger, gfx::Align::center);
+        pop_layer(list);
+    }
+
+    void draw_details(gfx::DrawList &list, std::uint32_t glass) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const Rect panel{400, 296, 1120, 488};
+        push_layer(list, Layer::details, panel);
+        glass_panel(list, glass, panel, kDialogRadius);
+        const fsx::Entry &entry = details_entry_;
+        draw_art(list, entry, {panel.x + 44, panel.y + 44, 480, 270});
+        const float x = panel.x + 568;
+        const float w = panel.w - 568 - 44;
+        ui::text(list, fonts.semibold, ui::upper(label_of(entry.kind)), x, panel.y + 66, 15,
+                 tint_of(entry.kind), gfx::Align::left, 3.0f);
+        float y = ui::paragraph(list, fonts.semibold, entry.name, x, panel.y + 110, 30, w, 38,
+                                kInk, 2);
+        y -= 18.0f;
+        char value[96];
+        const auto fact = [&](const char *label, const std::string &text, const ui::FontRef &font)
+        {
+            ui::text(list, fonts.regular, label, x, y + 30, 20, kInk.with_alpha(0.5f));
+            fit_text(list, font, text, x + w, y + 30, kMonoSize, kInk.with_alpha(0.92f), w - 130,
+                     gfx::Align::right);
+            list.rounded_rect({x, y + 45.5f, w, 1}, 0, kWhite.with_alpha(0.07f));
+            y += 46.0f;
+        };
+        fact("Type", label_of(entry.kind), fonts.regular);
+        if (entry.dir)
+        {
+            fact("Contient", std::to_string(details_children_) + " élément" +
+                                 (details_children_ == 1 ? "" : "s"),
+                 fonts.mono);
+        }
+        else
+        {
+            format_size(entry.size, value, sizeof(value));
+            fact("Taille", value, fonts.mono);
+            format_bytes(entry.size, value, sizeof(value));
+            fact("Exactement", value, fonts.mono);
+        }
+        format_datetime(entry.mtime, value, sizeof(value));
+        fact("Modifié", value, fonts.mono);
+        fact("Emplacement", parent_display(entry.path), fonts.regular);
+        fit_text(list, fonts.regular, entry.path, x, panel.y + panel.h - 44, 19,
+                 kInk.with_alpha(0.45f), w);
+        pop_layer(list);
+    }
+
+    void draw_toast(gfx::DrawList &list) const
+    {
+        const float t = toast_.value;
+        if (t <= 0.01f)
+            return;
+        const ui::Fonts &fonts = context_.fonts;
+        const float w = std::min(660.0f, fonts.regular.measure(toast_text_, 24)) + 76.0f;
+        const Rect pill{kMargin, 986 + 60.0f * (1.0f - t), w, 48};
+        list.push_opacity(tween::clamp01(t * 1.5f));
+        list.shadow({pill.x, pill.y + 8, pill.w, pill.h}, 24, 24, Color::rgb(0x000000, 0.5f));
+        list.rounded_rect(pill, 24, Color::rgb(0x222a36));
+        list.bordered_rect(pill, 24, kClear, 1.5f, toast_color_.with_alpha(0.6f));
+        list.circle(pill.x + 28, pill.cy(), 6, toast_color_);
+        fit_text(list, fonts.regular, toast_text_, pill.x + 48, pill.cy() + 8.5f, 24, kInk, 660);
+        list.pop_opacity();
+    }
+
+    void draw_hints(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const ui::GlyphStyle style = ui::GlyphStyle::dark(context_.settings.swap_confirm);
+        switch (layer_)
+        {
+        case Layer::none:
+        {
+            list.push_opacity(in(8) * (1.0f - tween::clamp01(dim_.value * 2.0f)));
+            if (zone_ == Zone::rail)
+            {
+                const ui::Hint hints[] = {{ui::Button::confirm, "Ouvrir"},
+                                          {ui::Button::back, "Retour"}};
+                ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
+            }
+            else if (entries_.empty())
+            {
+                const ui::Hint hints[] = {{ui::Button::options, "Nouveau dossier"},
+                                          {ui::Button::back, "Parent"},
+                                          {ui::Button::dpad, "Lieux"}};
+                ui::draw_hints(list, fonts, style, hints, 3, kRight, true);
+            }
+            else
+            {
+                const bool marking = bar_.target > 0.5f;
+                const ui::Hint hints[] = {
+                    {ui::Button::confirm, "Ouvrir"},
+                    {ui::Button::back, marking ? "Effacer" : "Parent"},
+                    {ui::Button::square, "Sélection"},
+                    {ui::Button::triangle, kSortHints[static_cast<int>(sort_)]},
+                    {ui::Button::options, "Menu"},
+                    {ui::Button::l2, "Page", ui::Button::r2},
+                };
+                ui::draw_hints(list, fonts, style, hints, 6, kRight, true);
+            }
+            list.pop_opacity();
+            break;
+        }
+        case Layer::menu:
+        case Layer::confirm:
+        {
+            const ui::Hint hints[] = {{ui::Button::confirm, "Choisir"},
+                                      {ui::Button::back, "Annuler"}};
+            ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
+            break;
+        }
+        case Layer::details:
+        {
+            const ui::Hint hints[] = {{ui::Button::back, "Fermer"}};
+            ui::draw_hints(list, fonts, style, hints, 1, kRight, true);
+            break;
+        }
+        case Layer::picker:
+        {
+            const ui::Hint hints[] = {{ui::Button::confirm, "Entrer"},
+                                      {ui::Button::triangle, "Parent"},
+                                      {ui::Button::square, "Choisir ici"},
+                                      {ui::Button::back, "Annuler"}};
+            ui::draw_hints(list, fonts, style, hints, 4, kRight, true);
+            break;
+        }
+        case Layer::progress:
+        {
+            const ui::Hint hints[] = {{ui::Button::back, "Annuler"}};
+            ui::draw_hints(list, fonts, style, hints, 1, kRight, true);
+            break;
+        }
+        case Layer::prompt:
+        {
+            const ui::Hint hints[] = {{ui::Button::confirm, "Valider"},
+                                      {ui::Button::square, "Effacer"},
+                                      {ui::Button::triangle, "Espace"},
+                                      {ui::Button::l1, "Tout effacer"},
+                                      {ui::Button::back, "Annuler"}};
+            ui::draw_hints(list, fonts, style, hints, 5, kRight, true);
+            break;
+        }
+        }
+    }
+
+    // ---- state ------------------------------------------------------------
+    app::Context &context_;
+    std::vector<fsx::Place> places_;
+    int place_ = 0;
+    std::string cwd_;
+    fsx::Entry cwd_info_;
+    std::vector<fsx::Entry> entries_;
+    int focus_ = 0;
+    Sort sort_ = Sort::name;
+    Zone zone_ = Zone::list;
+    std::unordered_map<std::string, std::string> memory_;
+    fsx::SpaceInfo space_;
+    float space_timer_ = 0.0f;
+
+    float age_ = 0.0f;
+    float clock_ = 0.0f;
+    tween::Spring highlight_y_;
+    ui::Scroller scroll_;
+    tween::Spring gauge_fx_;
+    tween::Spring arrow_x_;
+    ui::Pulse nudge_;
+    float nudge_x_ = 0.0f;
+    float nudge_y_ = 0.0f;
+
+    Layer layer_ = Layer::none;
+    tween::Spring fx_[kLayers];
+    tween::Spring dim_;
+
+    std::vector<Target> menu_targets_;
+    int menu_item_ = kOpen;
+    float menu_cy_ = 0.0f;
+    std::string menu_title_;
+    tween::Spring menu_pos_;
+
+    bool pick_move_ = false;
+    std::vector<Target> pick_sources_;
+    std::vector<fsx::Entry> pick_entries_;
+    int pick_focus_ = 0;
+    std::string pick_dir_;
+    std::string pick_what_;
+    std::string pick_problem_;
+    tween::Spring pick_pos_;
+    ui::Scroller pick_scroll_;
+
+    std::vector<Target> confirm_targets_;
+    std::string confirm_title_;
+    std::string confirm_name_;
+    std::string confirm_body_;
+    int confirm_choice_ = 0;
+    tween::Spring confirm_pos_;
+
+    fsx::Entry details_entry_;
+    std::size_t details_children_ = 0;
+
+    ui::InputPrompt prompt_;
+    PromptKind prompt_kind_ = PromptKind::rename;
+    std::string prompt_target_;
+
+    fsx::Job job_;
+    fsx::JobProgress job_prog_;
+    bool job_cancel_sent_ = false;
+
+    int bar_count_ = 0;
+    std::uint64_t bar_bytes_ = 0;
+    tween::Spring bar_;
+
+    std::string toast_text_;
+    Color toast_color_ = kAccent;
+    float toast_left_ = 0.0f;
+    tween::Spring toast_;
+
+    // Scripted tour, used only by host snapshots and host tests.
+    static constexpr app::TourStep kTour[] = {
+        {0.6f, 0, Direction::none, "files"},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.45f, 0, Direction::none, "folder"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.2f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.45f, 0, Direction::none, "menu"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, 0, Direction::down},
+        {0.15f, action_bit(Action::west), Direction::none, nullptr},
+        {0.15f, 0, Direction::down},
+        {0.15f, action_bit(Action::west), Direction::none, nullptr},
+        {0.4f, 0, Direction::none, "selection"},
+        {0.15f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.4f, 0, Direction::none, "menu_multi"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.45f, 0, Direction::none, "prompt"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.25f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.2f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.45f, 0, Direction::none, "picker"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.25f, action_bit(Action::menu), Direction::none, nullptr},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.45f, 0, Direction::none, "confirm"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.2f, 0, Direction::down},
+        {0.15f, action_bit(Action::confirm), Direction::none, nullptr},
+        {0.45f, 0, Direction::none, "details"},
+        {0.15f, action_bit(Action::back), Direction::none, nullptr},
+        {0.15f, 0, Direction::left},
+        {0.45f, 0, Direction::none, "places"},
+        {0.15f, 0, Direction::right},
+    };
+};
+
+} // namespace
+
+std::unique_ptr<app::Concept> make_explorer(app::Context &context)
+{
+    return std::make_unique<Explorer>(context);
+}
+
+} // namespace hui::concepts
