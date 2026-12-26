@@ -595,6 +595,9 @@ std::vector<Place> discover_places()
 SpaceInfo space_info(const std::string &path)
 {
     SpaceInfo info;
+#ifndef __PROSPERO__
+    // statvfs crashes the native app on firmware 4.xx, so the PS5 build keeps
+    // the gauge unavailable instead of risking the whole title.
     struct statvfs st
     {
     };
@@ -603,6 +606,9 @@ SpaceInfo space_info(const std::string &path)
     info.total = static_cast<std::uint64_t>(st.f_blocks) * static_cast<std::uint64_t>(st.f_frsize);
     info.free = static_cast<std::uint64_t>(st.f_bavail) * static_cast<std::uint64_t>(st.f_frsize);
     info.ok = true;
+#else
+    (void)path;
+#endif
     return info;
 }
 
