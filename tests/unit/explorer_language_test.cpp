@@ -83,4 +83,24 @@ TEST_F(ExplorerLanguageTest, MenuSwitchesToEnglishAndBack)
     EXPECT_EQ(design_->info().name, std::string("Explorateur de fichiers"));
     expect_drawable(*design_);
 }
+
+TEST_F(ExplorerLanguageTest, AboutCracktroDrawsEveryScene)
+{
+    send(*design_, press(Action::menu), 0.08f);
+    for (int i = 0; i < 8; ++i)
+        send(*design_, nav(Direction::down), 0.06f);
+    send(*design_, press(Action::confirm), 0.12f);
+    send(*design_, idle(), 0.6f);
+    expect_drawable(*design_);
+    for (int scene = 1; scene < 7; ++scene)
+    {
+        send(*design_, press(Action::north), 0.08f);
+        send(*design_, idle(), 0.5f);
+        expect_drawable(*design_);
+    }
+    send(*design_, press(Action::back), 0.08f);
+    send(*design_, idle(), 0.1f);
+    expect_drawable(*design_);
+}
+
 } // namespace

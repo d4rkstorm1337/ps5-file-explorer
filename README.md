@@ -33,6 +33,11 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
   Copie, déplacement, renommage, nouveau dossier et suppression fonctionnent
   entre la PS5 et le PC (FTP comme SMB) ; la copie directe entre deux serveurs
   réseau est refusée (passer par le stockage local).
+- **À propos / About** : mini-cracktro démo plein écran en boucle, avec
+  scrolling sinusoïdal, starfield, bobs, shadebobs, rubber, Keftales / Kefrens
+  Bars, wireframe et raymarching / Signed Distance Fields. Depuis la liste :
+  **Options → À propos** (About) ; **Triangle / Droite** passe à l'effet
+  suivant, **Gauche** au précédent, **Cercle** ou **Croix** ferme la démo.
 - **Langues** : interface en **français** (défaut) ou **anglais**. Dans la
   liste, **Options → Passer en anglais** (ou **Switch to French**) change toute
   l'interface, les messages d'erreur et le clavier à l'écran ; le choix est
@@ -69,13 +74,16 @@ Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en
 | Liste | Cercle | Effacer la sélection, sinon remonter d'un dossier |
 | Liste | Carré | Sélectionner / désélectionner la ligne ciblée |
 | Liste | Triangle | Changer le tri (Nom → Taille → Date → Type) |
-| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails, Réseaux, Passer en anglais / Switch to French) |
+| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails, Réseaux, Passer en anglais / Switch to French, À propos / About) |
 | Liste | L2 / R2 | Page précédente / suivante |
 | Liste | Gauche | Passer dans la colonne Emplacements |
 | Emplacements | Croix / Cercle / Droite | Ouvrir / revenir à la liste |
 | Emplacements | Options | Ouvrir les connexions réseau (FTP / SMB) |
 | Connexions réseau | Croix / Triangle / Carré / Cercle | Choisir ou créer / Modifier / Supprimer / Fermer |
 | Formulaire réseau | Croix / Carré / Cercle | Modifier le champ / Enregistrer et se connecter / Annuler |
+| À propos / cracktro | Triangle ou Droite | Effet suivant |
+| À propos / cracktro | Gauche | Effet précédent |
+| À propos / cracktro | Cercle / Croix / Options | Fermer la démo |
 | Sélecteur de destination | Croix | Entrer dans le dossier ciblé |
 | Sélecteur de destination | Triangle | Dossier parent |
 | Sélecteur de destination | Carré | Choisir ce dossier comme destination |
@@ -139,7 +147,7 @@ tools/explorer-preview.sh
 
 # Tests hôte (couche POSIX + écran complet câblé sur de vrais fichiers) :
 make test-unit GTEST_ARGS='--gtest_filter=Explorer*'
-# Suite complète : 515 tests, tous verts.
+# Suite complète : 516 tests, tous verts.
 
 # Build PS5 + FPKG FW 4.00 (définit PS5_CLANG/LLVM_CONFIG si besoin) :
 PS5_CLANG=clang LLVM_CONFIG=/usr/bin/llvm-config ./build-fpkg.sh

@@ -182,8 +182,9 @@ enum class Layer : std::uint8_t
     confirm,
     details,
     network,
+    about,
 };
-constexpr int kLayers = 8;
+constexpr int kLayers = 9;
 
 enum MenuItem : int
 {
@@ -196,6 +197,7 @@ enum MenuItem : int
     kDetails,
     kNetwork,
     kLanguage,
+    kAbout,
     kMenuItems,
 };
 const char *menu_label(int item)
@@ -220,6 +222,8 @@ const char *menu_label(int item)
         return lang::t("Réseaux", "Networks");
     case kLanguage:
         return lang::french() ? "Passer en anglais" : "Switch to French";
+    case kAbout:
+        return lang::t("À propos", "About");
     default:
         return "";
     }
@@ -491,6 +495,543 @@ void glass_panel(gfx::DrawList &list, std::uint32_t glass, const Rect &r, float 
     list.bordered_rect(r, radius, kClear, 1.5f, kWhite.with_alpha(0.14f));
 }
 
+// ---- About cracktro (demoscene effects drawn with the 2D draw list) --------
+constexpr float kPi = 3.14159265358979323846f;
+
+Color hsv(float hue, float saturation, float value, float alpha = 1.0f)
+{
+    hue -= std::floor(hue);
+    const float h = hue * 6.0f;
+    const int sector = static_cast<int>(h) % 6;
+    const float f = h - std::floor(h);
+    const float p = value * (1.0f - saturation);
+    const float q = value * (1.0f - f * saturation);
+    const float t = value * (1.0f - (1.0f - f) * saturation);
+    Color color;
+    switch (sector)
+    {
+    case 0:
+        color = {value, t, p, alpha};
+        break;
+    case 1:
+        color = {q, value, p, alpha};
+        break;
+    case 2:
+        color = {p, value, t, alpha};
+        break;
+    case 3:
+        color = {p, q, value, alpha};
+        break;
+    case 4:
+        color = {t, p, value, alpha};
+        break;
+    default:
+        color = {value, p, q, alpha};
+        break;
+    }
+    return color;
+}
+
+float hash01(std::uint32_t n)
+{
+    n = (n ^ 61u) ^ (n >> 16);
+    n *= 9u;
+    n ^= n >> 4;
+    n *= 0x27d4eb2du;
+    n ^= n >> 15;
+    return static_cast<float>(n & 0xffffffu) / 16777216.0f;
+}
+
+float smooth01(float t)
+{
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+void draw_about_stars(gfx::DrawList &list, float time, float speed, int count, float alpha)
+{
+    constexpr float cx = 960.0f;
+    constexpr float cy = 500.0f;
+    for (int i = 0; i < count; ++i)
+    {
+        const float sx = hash01(static_cast<std::uint32_t>(i) * 7u + 1u) * 2.0f - 1.0f;
+        const float sy = hash01(static_cast<std::uint32_t>(i) * 7u + 2u) * 2.0f - 1.0f;
+        const float z0 = 0.12f + hash01(static_cast<std::uint32_t>(i) * 7u + 3u) * 1.15f;
+        float z = std::fmod(z0 - time * speed, 1.25f);
+        if (z < 0.05f)
+            z += 1.25f;
+        const float scale = 520.0f / (z + 0.15f);
+        const float x = cx + sx * scale;
+        const float y = cy + sy * scale;
+        const float pz = z + speed * 0.085f;
+        const float pscale = 520.0f / (pz + 0.15f);
+        const float px = cx + sx * pscale;
+        const float py = cy + sy * pscale;
+        const float depth = std::clamp((1.25f - z) / 1.25f, 0.0f, 1.0f);
+        const float hue = 0.55f + 0.18f * hash01(static_cast<std::uint32_t>(i) * 7u + 4u);
+        const Color tint = hsv(hue, 0.35f, 1.0f, alpha * (0.25f + 0.75f * depth));
+        const float thickness = 1.0f + depth * 3.4f;
+        list.line(px, py, x, y, thickness, tint);
+        if (depth > 0.55f)
+            list.circle(x, y, thickness * 0.9f, Color::rgb(0xffffff, alpha * depth * 0.8f));
+    }
+}
+
+void draw_about_bobs(gfx::DrawList &list, float time)
+{
+    for (int i = 0; i < 24; ++i)
+    {
+        const int col = i % 6;
+        const int row = i / 6;
+        const float bx = 960.0f + (static_cast<float>(col) - 2.5f) * 205.0f +
+                         std::sin(time * 1.35f + static_cast<float>(i) * 0.71f) * 62.0f;
+        const float by = 485.0f + (static_cast<float>(row) - 1.5f) * 150.0f +
+                         std::cos(time * 1.08f + static_cast<float>(i) * 0.53f) * 44.0f;
+        const float depth = 0.5f + 0.5f * std::sin(time * 1.7f + static_cast<float>(i) * 0.44f);
+        const float radius = 28.0f + depth * 24.0f;
+        const float hue = static_cast<float>(i) / 24.0f + time * 0.09f;
+        const Color main = hsv(hue, 0.78f, 0.98f);
+        list.shadow({bx - radius * 1.35f, by - radius * 1.35f, radius * 2.7f, radius * 2.7f},
+                    radius * 1.35f, 24.0f, main.with_alpha(0.22f));
+        list.circle(bx, by, radius, hsv(hue + 0.02f, 0.92f, 0.32f));
+        list.circle(bx - radius * 0.12f, by - radius * 0.12f, radius * 0.82f, main);
+        list.circle(bx - radius * 0.32f, by - radius * 0.34f, radius * 0.32f,
+                    Color::rgb(0xffffff, 0.55f));
+        list.circle(bx - radius * 0.42f, by - radius * 0.44f, radius * 0.12f,
+                    Color::rgb(0xffffff, 0.9f));
+        list.ring(bx, by, radius * 1.08f, 2.0f, hsv(hue + 0.12f, 0.5f, 1.0f, 0.42f));
+    }
+}
+
+void draw_about_shadebobs(gfx::DrawList &list, float time)
+{
+    for (int bob = 0; bob < 7; ++bob)
+    {
+        const float phase = static_cast<float>(bob) * 0.897f;
+        for (int trail = 24; trail >= 0; --trail)
+        {
+            const float t = time - static_cast<float>(trail) * 0.027f;
+            const float x = 960.0f +
+                            std::sin(t * (0.8f + 0.07f * static_cast<float>(bob)) + phase) * 640.0f +
+                            std::sin(t * 1.7f + phase * 1.3f) * 120.0f;
+            const float y = 480.0f +
+                            std::cos(t * (1.05f + 0.05f * static_cast<float>(bob)) + phase * 1.7f) *
+                                250.0f +
+                            std::sin(t * 0.6f + phase) * 70.0f;
+            const float fade = 1.0f - static_cast<float>(trail) / 25.0f;
+            const float radius = 18.0f + 46.0f * fade + 12.0f * std::sin(t * 3.0f + phase);
+            const float hue = 0.58f + 0.31f * std::sin(t * 0.45f + phase) +
+                              static_cast<float>(bob) * 0.043f;
+            const Color tint = hsv(hue, 0.88f, 1.0f, 0.05f + 0.62f * fade * fade);
+            list.circle(x, y, radius, tint);
+            if (trail < 2)
+                list.circle(x - radius * 0.28f, y - radius * 0.3f, radius * 0.35f,
+                            Color::rgb(0xffffff, 0.42f));
+        }
+    }
+}
+
+void draw_about_rubber(gfx::DrawList &list, float time)
+{
+    struct Segment
+    {
+        float x1, y1, x2, y2;
+        float thickness;
+        float z;
+        Color color;
+    };
+    std::vector<Segment> segments;
+    segments.reserve(88);
+    constexpr int kSegments = 88;
+    const float twist = time * 1.55f;
+    for (int i = 0; i < kSegments; ++i)
+    {
+        const float a1 = (static_cast<float>(i) / kSegments) * 2.0f * kPi + time * 0.85f;
+        const float a2 = (static_cast<float>(i + 1) / kSegments) * 2.0f * kPi + time * 0.85f;
+        const float wave1 =
+            std::sin(a1 * 2.0f + time * 1.7f) * 72.0f + std::sin(a1 * 5.0f + twist) * 34.0f;
+        const float wave2 =
+            std::sin(a2 * 2.0f + time * 1.7f) * 72.0f + std::sin(a2 * 5.0f + twist) * 34.0f;
+        const float z1 = std::sin(a1);
+        const float z2 = std::sin(a2);
+        const float p1 = 1.0f / (1.22f + 0.28f * z1);
+        const float p2 = 1.0f / (1.22f + 0.28f * z2);
+        const float x1 = 960.0f + std::cos(a1) * 310.0f * p1;
+        const float x2 = 960.0f + std::cos(a2) * 310.0f * p2;
+        const float y1 = 480.0f + (std::sin(a1) * 165.0f + wave1) * p1;
+        const float y2 = 480.0f + (std::sin(a2) * 165.0f + wave2) * p2;
+        const float rib = 0.62f + 0.38f * std::sin(a1 * 9.0f + twist * 1.4f);
+        const float thickness = (42.0f + 22.0f * rib) * (p1 + p2) * 0.5f;
+        const Color tint = hsv(static_cast<float>(i) / kSegments + time * 0.16f, 0.82f,
+                               0.55f + 0.42f * (z1 * 0.5f + 0.5f), 0.96f);
+        segments.push_back({x1, y1, x2, y2, thickness, z1, tint});
+    }
+    std::sort(segments.begin(), segments.end(),
+              [](const Segment &a, const Segment &b) { return a.z < b.z; });
+    for (const Segment &seg : segments)
+    {
+        list.line(seg.x1, seg.y1, seg.x2, seg.y2, seg.thickness + 10.0f,
+                  Color::rgb(0x070912, 0.82f));
+        list.line(seg.x1, seg.y1, seg.x2, seg.y2, seg.thickness, seg.color);
+        const float dx = seg.x2 - seg.x1;
+        const float dy = seg.y2 - seg.y1;
+        const float len = std::max(0.001f, std::sqrt(dx * dx + dy * dy));
+        const float nx = -dy / len;
+        const float ny = dx / len;
+        const float off = seg.thickness * 0.22f;
+        list.line(seg.x1 - nx * off, seg.y1 - ny * off, seg.x2 - nx * off,
+                  seg.y2 - ny * off, seg.thickness * 0.18f,
+                  Color::rgb(0xffffff, 0.24f));
+    }
+}
+
+void draw_about_kefrens(gfx::DrawList &list, float time)
+{
+    constexpr int kRows = 24;
+    for (int i = 0; i < kRows; ++i)
+    {
+        const float u = static_cast<float>(i) / static_cast<float>(kRows - 1);
+        const float y = 250.0f + static_cast<float>(i) * 17.5f;
+        const float phase = time * 1.35f + static_cast<float>(i) * 0.23f;
+        const float width = 260.0f + 640.0f * (0.5f + 0.5f * std::sin(phase));
+        const float x = 960.0f + std::sin(time * 0.72f + static_cast<float>(i) * 0.31f) * 330.0f;
+        const float hue = 0.015f + 0.10f * (0.5f + 0.5f * std::sin(phase * 0.8f)) + u * 0.09f;
+        const Color left = hsv(hue, 0.86f, 1.0f, 0.95f);
+        const Color right = hsv(hue + 0.11f, 0.95f, 0.82f, 0.72f);
+        list.glow({x - width * 0.5f, y - 2.0f, width, 19.0f}, 5.0f, 13.0f,
+                  hsv(hue + 0.04f, 0.9f, 1.0f, 0.2f));
+        list.gradient_rect_h({x - width * 0.5f, y, width, 15.0f}, 4.0f, left, right);
+        if ((i % 3) == 0)
+        {
+            const float width2 = 170.0f + 380.0f * (0.5f + 0.5f * std::cos(phase * 1.13f));
+            const float x2 =
+                960.0f - std::sin(time * 0.97f + static_cast<float>(i) * 0.27f) * 370.0f;
+            list.gradient_rect_h({x2 - width2 * 0.5f, y + 4.0f, width2, 7.0f}, 3.0f,
+                                 hsv(hue + 0.46f, 0.75f, 1.0f, 0.9f),
+                                 hsv(hue + 0.58f, 0.9f, 0.8f, 0.35f));
+        }
+    }
+}
+
+struct WirePoint
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+WirePoint rotate_wire(WirePoint p, float rx, float ry)
+{
+    const float cx = std::cos(rx);
+    const float sx = std::sin(rx);
+    const float cy = std::cos(ry);
+    const float sy = std::sin(ry);
+    WirePoint q{p.x, p.y * cx - p.z * sx, p.y * sx + p.z * cx};
+    return {q.x * cy + q.z * sy, q.y, -q.x * sy + q.z * cy};
+}
+
+bool project_wire(WirePoint p, float &sx, float &sy)
+{
+    const float denom = p.z + 4.6f;
+    if (denom < 0.2f)
+        return false;
+    const float scale = 1180.0f / denom;
+    sx = 960.0f + p.x * scale;
+    sy = 475.0f + p.y * scale;
+    return true;
+}
+
+void draw_about_wire(gfx::DrawList &list, float time)
+{
+    // A neon horizon grid gives the wireframe scene its classic road feel.
+    const float horizon = 535.0f;
+    list.gradient_rect({0, horizon - 12.0f, 1920.0f, 1.0f}, 0, Color::rgb(0xff3fc7, 0.55f),
+                       Color::rgb(0xff3fc7, 0.05f));
+    for (int i = 0; i < 9; ++i)
+    {
+        const float z = static_cast<float>(i) + std::fmod(time * 2.5f, 1.0f);
+        const float y = horizon + 18.0f / (0.22f + z * 0.12f);
+        if (y > 830.0f)
+            continue;
+        list.line(250.0f, y, 1670.0f, y, 1.6f, Color::rgb(0x27e6ff, 0.36f));
+    }
+    for (int i = -10; i <= 10; ++i)
+    {
+        const float x = 960.0f + static_cast<float>(i) * 118.0f;
+        list.line(960.0f + static_cast<float>(i) * 16.0f, horizon, x, 830.0f, 1.4f,
+                  Color::rgb(0x27e6ff, 0.24f));
+    }
+
+    static constexpr int kCubeEdges[12][2] = {
+        {0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+        {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+    static constexpr int kOctaEdges[12][2] = {
+        {0, 1}, {0, 2}, {0, 3}, {0, 4}, {1, 2}, {2, 3},
+        {3, 4}, {4, 1}, {5, 1}, {5, 2}, {5, 3}, {5, 4}};
+    WirePoint cube[8];
+    for (int i = 0; i < 8; ++i)
+        cube[i] = {((i & 1) ? 1.0f : -1.0f) * 0.62f, ((i & 2) ? 1.0f : -1.0f) * 0.62f,
+                   ((i & 4) ? 1.0f : -1.0f) * 0.62f};
+    WirePoint octa[6] = {{1.25f, 0, 0}, {-1.25f, 0, 0}, {0, 1.25f, 0},
+                         {0, -1.25f, 0}, {0, 0, 1.25f}, {0, 0, -1.25f}};
+
+    const float rx1 = time * 0.62f;
+    const float ry1 = time * 0.87f;
+    const float rx2 = -time * 0.44f;
+    const float ry2 = time * 0.55f;
+
+    auto draw_shape = [&](WirePoint *points, const int (*edges)[2], int edge_count, float rx,
+                          float ry, Color tint)
+    {
+        float px[8];
+        float py[8];
+        bool visible[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            WirePoint p{0, 0, 0};
+            visible[i] = false;
+            if (i < ((points == cube) ? 8 : 6))
+            {
+                p = rotate_wire(points[i], rx, ry);
+                visible[i] = project_wire(p, px[i], py[i]);
+            }
+        }
+        for (int e = 0; e < edge_count; ++e)
+        {
+            const int a = edges[e][0];
+            const int b = edges[e][1];
+            if (!visible[a] || !visible[b])
+                continue;
+            list.line(px[a], py[a], px[b], py[b], 8.0f, tint.with_alpha(0.16f));
+            list.line(px[a], py[a], px[b], py[b], 2.4f, tint);
+        }
+        const int count = (points == cube) ? 8 : 6;
+        for (int i = 0; i < count; ++i)
+            if (visible[i])
+                list.circle(px[i], py[i], 4.2f, Color::rgb(0xffffff, 0.9f));
+    };
+    draw_shape(octa, kOctaEdges, 12, rx2, ry2, hsv(0.78f + 0.1f * std::sin(time), 0.82f, 1.0f));
+    draw_shape(cube, kCubeEdges, 12, rx1, ry1, hsv(0.52f, 0.86f, 1.0f));
+}
+
+struct AboutVec3
+{
+    float x, y, z;
+};
+
+AboutVec3 v3_add(AboutVec3 a, AboutVec3 b)
+{
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+AboutVec3 v3_sub(AboutVec3 a, AboutVec3 b)
+{
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+AboutVec3 v3_mul(AboutVec3 a, float s)
+{
+    return {a.x * s, a.y * s, a.z * s};
+}
+float v3_dot(AboutVec3 a, AboutVec3 b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+float v3_len(AboutVec3 a)
+{
+    return std::sqrt(v3_dot(a, a));
+}
+AboutVec3 v3_norm(AboutVec3 a)
+{
+    const float l = v3_len(a);
+    return l > 0.00001f ? v3_mul(a, 1.0f / l) : AboutVec3{0, 1, 0};
+}
+float sdf_torus(AboutVec3 p, float major_radius, float tube_radius)
+{
+    const float q = std::sqrt(p.x * p.x + p.z * p.z) - major_radius;
+    return std::sqrt(q * q + p.y * p.y) - tube_radius;
+}
+
+struct RayScene
+{
+    float cx, sx, cy, sy;
+    AboutVec3 sphere;
+    float sphere_radius;
+};
+
+float scene_sdf(AboutVec3 p, const RayScene &scene, int &material)
+{
+    const float py = p.y - 0.12f;
+    const float qx = py * scene.cx - p.z * scene.sx;
+    const float qy = py * scene.sx + p.z * scene.cx;
+    const AboutVec3 pt{p.x * scene.cy + qy * scene.sy, qx, -p.x * scene.sy + qy * scene.cy};
+    float d = sdf_torus(pt, 0.86f, 0.29f);
+    material = 1;
+    const AboutVec3 sp = v3_sub(p, scene.sphere);
+    const float ds = std::sqrt(sp.x * sp.x + sp.y * sp.y + sp.z * sp.z) - scene.sphere_radius;
+    if (ds < d)
+    {
+        d = ds;
+        material = 2;
+    }
+    const float floor_d = p.y + 0.98f;
+    if (floor_d < d)
+    {
+        d = floor_d;
+        material = 3;
+    }
+    return d;
+}
+
+void draw_about_raymarch(gfx::DrawList &list, float time)
+{
+    constexpr int kCols = 64;
+    constexpr int kRows = 36;
+    const float cell_w = 1920.0f / static_cast<float>(kCols);
+    const float cell_h = 1080.0f / static_cast<float>(kRows);
+    const AboutVec3 origin{0.0f, 0.38f, -3.25f};
+    const AboutVec3 light = v3_norm(AboutVec3{-0.55f, 0.82f, -0.45f});
+    RayScene scene{};
+    scene.cx = std::cos(time * 0.65f);
+    scene.sx = std::sin(time * 0.65f);
+    scene.cy = std::cos(time * 0.92f);
+    scene.sy = std::sin(time * 0.92f);
+    scene.sphere = {std::cos(time * 0.82f) * 1.52f, 0.28f + std::sin(time * 1.31f) * 0.36f,
+                    std::sin(time * 0.82f) * 1.52f};
+    scene.sphere_radius = 0.42f;
+    for (int row = 0; row < kRows; ++row)
+    {
+        const float vy = 1.0f - 2.0f * (static_cast<float>(row) + 0.5f) / kRows;
+        for (int col = 0; col < kCols; ++col)
+        {
+            const float vx = 2.0f * (static_cast<float>(col) + 0.5f) / kCols - 1.0f;
+            const float px = vx * 1.62f;
+            const AboutVec3 rd = v3_norm({px, vy, 1.55f});
+            float distance = 0.0f;
+            bool hit = false;
+            int material = 0;
+            for (int step = 0; step < 58; ++step)
+            {
+                const AboutVec3 p = v3_add(origin, v3_mul(rd, distance));
+                int mat = 0;
+                const float d = scene_sdf(p, scene, mat);
+                if (d < 0.002f)
+                {
+                    hit = true;
+                    material = mat;
+                    break;
+                }
+                distance += d;
+                if (distance > 9.0f)
+                    break;
+            }
+            Color color = mix(Color::rgb(0x050711), Color::rgb(0x161a3d),
+                              std::clamp(vy * 0.5f + 0.5f, 0.0f, 1.0f));
+            if (hit)
+            {
+                const AboutVec3 p = v3_add(origin, v3_mul(rd, distance));
+                const float eps = 0.012f;
+                int ignored = 0;
+                const float dx = scene_sdf({p.x + eps, p.y, p.z}, scene, ignored) -
+                                 scene_sdf({p.x - eps, p.y, p.z}, scene, ignored);
+                const float dy = scene_sdf({p.x, p.y + eps, p.z}, scene, ignored) -
+                                 scene_sdf({p.x, p.y - eps, p.z}, scene, ignored);
+                const float dz = scene_sdf({p.x, p.y, p.z + eps}, scene, ignored) -
+                                 scene_sdf({p.x, p.y, p.z - eps}, scene, ignored);
+                const AboutVec3 normal = v3_norm({dx, dy, dz});
+                const float diffuse = std::max(0.0f, v3_dot(normal, light));
+                const float rim = std::pow(1.0f - std::max(0.0f, std::abs(v3_dot(normal, rd))), 2.4f);
+                Color base;
+                if (material == 1)
+                    base = hsv(0.53f + 0.1f * std::sin(time * 0.7f + p.y * 1.7f), 0.78f, 1.0f);
+                else if (material == 2)
+                    base = hsv(0.89f + 0.08f * std::sin(time * 0.8f + p.x), 0.72f, 1.0f);
+                else
+                {
+                    const float checker =
+                        (static_cast<int>(std::floor(p.x * 2.6f)) +
+                         static_cast<int>(std::floor(p.z * 2.6f))) & 1;
+                    base = checker ? Color::rgb(0x222b6e) : Color::rgb(0x0d1238);
+                    base = mix(base, Color::rgb(0x33b8ff), 0.18f + 0.12f * std::sin(p.x * 8.0f));
+                }
+                const float shade = 0.14f + 0.86f * diffuse;
+                color = {std::clamp(base.r * shade + rim * 0.35f, 0.0f, 1.0f),
+                         std::clamp(base.g * shade + rim * 0.45f, 0.0f, 1.0f),
+                         std::clamp(base.b * shade + rim * 0.7f, 0.0f, 1.0f), 1.0f};
+                const float fog = std::clamp(distance / 9.0f, 0.0f, 0.55f);
+                color = mix(color, Color::rgb(0x060814), fog);
+            }
+            list.rounded_rect({static_cast<float>(col) * cell_w, static_cast<float>(row) * cell_h,
+                               cell_w + 0.6f, cell_h + 0.6f},
+                              0.0f, color);
+        }
+    }
+    // CRT scanline veil over the chunky SDF image.
+    for (int row = 0; row < kRows; ++row)
+        list.rounded_rect({0.0f, (static_cast<float>(row) + 0.78f) * cell_h, 1920.0f, 2.0f}, 0.0f,
+                          Color::rgb(0x000000, 0.22f));
+}
+
+void draw_about_logo(gfx::DrawList &list, const ui::Fonts &fonts, float time)
+{
+    constexpr std::string_view kTitle = "DARK-EXPLORER";
+    const float size = 54.0f;
+    const float letter_width = fonts.pixel.measure(kTitle, size);
+    float x = 960.0f - letter_width * 0.5f;
+    const char *cursor = kTitle.data();
+    for (std::size_t i = 0; i < kTitle.size(); ++i)
+    {
+        const std::string_view one(cursor + i, 1);
+        const float width = fonts.pixel.measure(one, size);
+        const float y = 102.0f + std::sin(time * 2.6f + static_cast<float>(i) * 0.48f) * 10.0f;
+        const Color tint = hsv(0.54f + static_cast<float>(i) * 0.022f + time * 0.06f, 0.55f, 1.0f);
+        ui::text(list, fonts.pixel, one, x + 4.0f, y + 5.0f, size, Color::rgb(0x160b2e, 0.9f));
+        ui::text(list, fonts.pixel, one, x, y, size, tint);
+        x += width;
+    }
+    ui::text(list, fonts.semibold, lang::t("À PROPOS · CRACKTRO", "ABOUT · CRACKTRO"), 960.0f,
+             152.0f, 18.0f, Color::rgb(0x9ec5ff, 0.8f), gfx::Align::center, 4.0f);
+}
+
+void draw_about_scroller(gfx::DrawList &list, const ui::FontRef &font, float time,
+                         float left_edge, float right_edge)
+{
+    constexpr std::string_view kMessage =
+        "DARK-EXPLORER BY DARKSTORM ... PS5 FILE EXPLORER ... GREETINGS TO ALL DEMOSCENE LEGENDS "
+        "... STARFIELD * BOBS * SHADEOBS * RUBBER * KEFTALES / KEFRENS BARS * WIREFRAME * "
+        "RAYMARCHING / SIGNED DISTANCE FIELDS ... ";
+    constexpr float kSize = 25.0f;
+    float total = 0.0f;
+    for (char c : kMessage)
+    {
+        const char one[2] = {c, '\0'};
+        total += font.measure(std::string_view(one, 1), kSize);
+    }
+    total += 180.0f;
+    if (total <= 1.0f)
+        return;
+    const float travel = std::fmod(time * 155.0f, total);
+    for (int copy = 0; copy < 2; ++copy)
+    {
+        float x = right_edge - travel + static_cast<float>(copy) * total;
+        for (char c : kMessage)
+        {
+            const char one[2] = {c, '\0'};
+            const std::string_view glyph(one, 1);
+            const float advance = font.measure(glyph, kSize);
+            if (x + advance >= left_edge && x <= right_edge)
+            {
+                const float wave = std::sin(x * 0.0105f + time * 4.4f) * 20.0f;
+                const float baseline = 995.0f + wave;
+                const Color tint = hsv(time * 0.11f + x * 0.00055f, 0.72f, 1.0f,
+                                       0.94f);
+                ui::text(list, font, glyph, x + 3.0f, baseline + 4.0f, kSize,
+                         Color::rgb(0x120a24, 0.85f));
+                ui::text(list, font, glyph, x, baseline, kSize, tint);
+            }
+            x += advance;
+        }
+    }
+}
+
 // ---- the explorer ---------------------------------------------------------
 class Explorer final : public app::Concept
 {
@@ -543,6 +1084,8 @@ class Explorer final : public app::Concept
     {
         age_ += dt;
         clock_ += dt;
+        if (layer_ == Layer::about)
+            about_time_ += dt;
         switch (layer_)
         {
         case Layer::none:
@@ -575,6 +1118,9 @@ class Explorer final : public app::Concept
             else
                 update_network(input, feedback);
             break;
+        case Layer::about:
+            update_about(input, feedback);
+            break;
         }
         advance(dt);
     }
@@ -589,6 +1135,13 @@ class Explorer final : public app::Concept
         frame.backdrop.params[1] = 0.0f;
         frame.backdrop.params[2] = 0.45f;
         frame.backdrop.time = context_.settings.reduced_motion ? 0.0f : clock_;
+
+        if (layer_ == Layer::about)
+        {
+            draw_about(frame.overlay);
+            draw_hints(frame.overlay);
+            return;
+        }
 
         gfx::DrawList &list = frame.scene;
         const float back = dim_.value;
@@ -1198,7 +1751,7 @@ class Explorer final : public app::Concept
 
     bool menu_enabled(int item) const
     {
-        if (item == kNetwork || item == kLanguage)
+        if (item == kNetwork || item == kLanguage || item == kAbout)
             return true;
         if (menu_targets_.empty())
             return item == kNewFolder;
@@ -1312,6 +1865,11 @@ class Explorer final : public app::Concept
             case kLanguage:
                 layer_ = Layer::none;
                 toggle_language(feedback);
+                break;
+            case kAbout:
+                layer_ = Layer::about;
+                about_time_ = 0.0f;
+                feedback.play(audio::Cue::modal_open);
                 break;
             default:
                 break;
@@ -1725,7 +2283,110 @@ class Explorer final : public app::Concept
         }
     }
 
-        // ---- network connections (FTP / Samba) --------------------------------
+        // ---- About cracktro ---------------------------------------------------
+    static constexpr float kAboutSceneTime = 4.2f;
+    static constexpr int kAboutScenes = 7;
+
+    void update_about(const InputFrame &input, app::Feedback &feedback)
+    {
+        if (input.is_pressed(Action::back) || input.is_pressed(Action::confirm) ||
+            input.is_pressed(Action::menu))
+        {
+            layer_ = Layer::none;
+            feedback.play(audio::Cue::modal_close);
+            return;
+        }
+        const int scene = static_cast<int>(about_time_ / kAboutSceneTime) % kAboutScenes;
+        if (input.is_pressed(Action::north) || input.is_pressed(Action::right))
+        {
+            about_time_ = static_cast<float>((scene + 1) % kAboutScenes) * kAboutSceneTime + 0.05f;
+            feedback.play(audio::Cue::tab, 1.0f, 0.2f);
+        }
+        else if (input.is_pressed(Action::left))
+        {
+            about_time_ = static_cast<float>((scene + kAboutScenes - 1) % kAboutScenes) *
+                              kAboutSceneTime + 0.05f;
+            feedback.play(audio::Cue::tab, 1.0f, -0.2f);
+        }
+    }
+
+    void draw_about(gfx::DrawList &list) const
+    {
+        const ui::Fonts &fonts = context_.fonts;
+        const float local = std::fmod(about_time_, kAboutSceneTime);
+        const int scene = static_cast<int>(about_time_ / kAboutSceneTime) % kAboutScenes;
+        const float fade = smooth01(local / 0.35f) * smooth01((kAboutSceneTime - local) / 0.35f);
+
+        list.gradient_rect({0.0f, 0.0f, gfx::kVirtualWidth, gfx::kVirtualHeight}, 0.0f,
+                           Color::rgb(0x04050d), Color::rgb(0x0e0a26));
+        if (scene != 6)
+        {
+            draw_about_stars(list, about_time_, scene == 0 ? 0.78f : 0.11f,
+                             scene == 0 ? 260 : 120, scene == 0 ? fade : 0.42f);
+        }
+        list.push_opacity(fade);
+        switch (scene)
+        {
+        case 1:
+            draw_about_bobs(list, local);
+            break;
+        case 2:
+            draw_about_shadebobs(list, local);
+            break;
+        case 3:
+            draw_about_rubber(list, local);
+            break;
+        case 4:
+            draw_about_kefrens(list, local);
+            break;
+        case 5:
+            draw_about_wire(list, local);
+            break;
+        case 6:
+            draw_about_raymarch(list, local);
+            break;
+        default:
+            break;
+        }
+        list.pop_opacity();
+
+        static constexpr const char *kSceneNames[kAboutScenes] = {
+            "STARFIELD", "BOBS", "SHADEOBS", "RUBBER",
+            "KEFTALES / KEFRENS BARS", "WIREFRAME", "RAYMARCHING / SDF"};
+        const std::string scene_name = kSceneNames[std::clamp(scene, 0, kAboutScenes - 1)];
+        const float label_w = fonts.semibold.measure(scene_name, 22.0f, 2.5f) + 62.0f;
+        list.rounded_rect({64.0f, 190.0f, label_w, 52.0f}, 12.0f, Color::rgb(0x080a18, 0.72f));
+        list.bordered_rect({64.0f, 190.0f, label_w, 52.0f}, 12.0f, kClear, 1.5f,
+                           kAccent.with_alpha(0.55f));
+        list.rounded_rect({82.0f, 206.0f, 5.0f, 20.0f}, 2.5f, kAccent);
+        ui::text(list, fonts.semibold, scene_name, 100.0f, 225.0f, 22.0f, kInk, gfx::Align::left,
+                 2.5f);
+
+        char counter[32];
+        std::snprintf(counter, sizeof(counter), "%02d / %02d", scene + 1, kAboutScenes);
+        ui::text(list, fonts.mono, counter, 1856.0f, 224.0f, 20.0f, kInk.with_alpha(0.75f),
+                 gfx::Align::right);
+        for (int i = 0; i < kAboutScenes; ++i)
+        {
+            const Rect tick{1604.0f + static_cast<float>(i) * 34.0f, 236.0f, 26.0f, 4.0f};
+            list.rounded_rect(tick, 2.0f,
+                              i == scene ? kAccent : kWhite.with_alpha(0.18f));
+        }
+
+        draw_about_logo(list, fonts, about_time_);
+
+        list.gradient_rect({0.0f, 900.0f, gfx::kVirtualWidth, 180.0f}, 0.0f,
+                           Color::rgb(0x04050d, 0.0f), Color::rgb(0x04050d, 0.78f));
+        const ui::Hint about_hints[] = {
+            {ui::Button::triangle, lang::t("Effet suivant", "Next effect")},
+            {ui::Button::back, lang::t("Retour", "Back")}};
+        const float edge = kRight - ui::measure_hints(fonts, about_hints, 2) - 26.0f;
+        list.push_clip({48.0f, 892.0f, edge - 48.0f, 174.0f});
+        draw_about_scroller(list, fonts.pixel, about_time_, 48.0f, edge);
+        list.pop_clip();
+    }
+
+    // ---- network connections (FTP / Samba) --------------------------------
     int net_item_count() const
     {
         return 2 + static_cast<int>(remote::configs().size());
@@ -3210,6 +3871,13 @@ class Explorer final : public app::Concept
             }
             break;
         }
+        case Layer::about:
+        {
+            const ui::Hint hints[] = {{ui::Button::triangle, lang::t("Effet suivant", "Next effect")},
+                                      {ui::Button::back, lang::t("Retour", "Back")}};
+            ui::draw_hints(list, fonts, style, hints, 2, kRight, true);
+            break;
+        }
         case Layer::prompt:
         {
             const ui::Hint hints[] = {{ui::Button::confirm, lang::t("Valider", "Confirm")},
@@ -3251,6 +3919,7 @@ class Explorer final : public app::Concept
     float nudge_y_ = 0.0f;
 
     Layer layer_ = Layer::none;
+    float about_time_ = 0.0f;
     tween::Spring fx_[kLayers];
     tween::Spring dim_;
 
