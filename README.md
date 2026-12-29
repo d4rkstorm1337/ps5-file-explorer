@@ -1,207 +1,202 @@
-# PS5 File Explorer — explorateur de fichiers natif PS5
+# PS5 File Explorer — native PS5 file manager
 
-Application **native** (pas de Web UI) pour PS5 jailbreakée : un explorateur de
-fichiers piloté à la manette, rendu en OpenGL 4.6, qui travaille sur le vrai
-système de fichiers de la console.
+**Native** application (no Web UI) for jailbroken PS5: a controller-driven file
+explorer rendered with OpenGL 4.6, working on the console's real filesystem.
 
-Titre : `PPSA99012` — « Explorateur PS5 » (fr) / « PS5 File Explorer » (en).
+Title: `PPSA99012` — "Explorateur PS5" (fr) / "PS5 File Explorer" (en).
 
-![Aperçu de l'explorateur](docs/images/explorateur.jpg)
-![Menu contextuel](docs/images/explorateur-menu.jpg)
-![Clavier à l'écran](docs/images/explorateur-prompt.jpg)
-![Sélecteur de destination](docs/images/explorateur-picker.jpg)
+![Explorer preview](docs/images/explorateur.jpg)
+![Context menu](docs/images/explorateur-menu.jpg)
+![On-screen keyboard](docs/images/explorateur-prompt.jpg)
+![Destination picker](docs/images/explorateur-picker.jpg)
 
-## Fonctionnalités
+## Features
 
-- **Navigation** : liste des emplacements (stockage interne `/data`, **`/` Racine
-  PS5** pour `/system`, `/user`, `/mnt`…, `/user` et `/user/home`, clés USB
-  `/mnt/usb0..7`, disques externes `/mnt/ext0..7`, zone application `/download0`,
-  `/app0`), fil d'Ariane, tri par nom / taille / date / type,
-  aperçu de l'élément ciblé, jauge d'espace libre. Sur PS5 (FW 4.xx), les
-  appels `statvfs`/`statfs` directs font planter le titre natif : l'espace est
-  mesuré par un petit payload `space_helper.elf` **embarqué dans le pkg**,
-  lancé via elfldr (port 9021), qui écrit `/download0/hui/space.txt` ; sans
-  elfldr la jauge reste sur « Espace inconnu ».
-- **Sélection multiple** avec Carré, barre de sélection (nombre + taille des
-  fichiers), menu contextuel.
-- **Réseau (PC)** : clients **FTP** (passif, MLSD avec repli LIST) et
-  **Samba/SMB2-3** (libsmb2 embarqué, chiffrement/AES/MD4/MD5/SHA/NTLM intégrés,
-  sans OpenSSL) accessibles par **Options → Réseaux** ou Options depuis la
-  colonne Emplacements. Connexions enregistrées dans
-  `/download0/hui/network.ini` (identifiants en clair sur la console) et
-  ajoutées aux Emplacements. Adresse IP numérique requise (pas de DNS).
-  Copie, déplacement, renommage, nouveau dossier et suppression fonctionnent
-  entre la PS5 et le PC (FTP comme SMB) ; la copie directe entre deux serveurs
-  réseau est refusée (passer par le stockage local).
-- **À propos / About** : mini-cracktro démo plein écran en boucle, avec
-  scrolling sinusoïdal, starfield, bobs, shadebobs, rubber, Keftales / Kefrens
-  Bars, wireframe et raymarching / Signed Distance Fields. Depuis la liste :
-  **Options → À propos** (About) ; **Triangle / Droite** passe à l'effet
-  suivant, **Gauche** au précédent, **Cercle** ou **Croix** ferme la démo.
-- **Langues** : interface en **français** (défaut) ou **anglais**. Dans la
-  liste, **Options → Passer en anglais** (ou **Switch to French**) change toute
-  l'interface, les messages d'erreur et le clavier à l'écran ; le choix est
-  enregistré dans les réglages de l'application.
-- **Copier** (récursif, vers un dossier choisi dans un sélecteur de destination).
-- **Déplacer** (renommage atomique sur le même volume, copie + suppression
-  sinon).
-- **Renommer** et **Nouveau dossier** via le clavier à l'écran (L1 efface tout
-  le champ, Carré efface un caractère, Triangle espace, L2 majuscules, R2
-  symboles).
-- **Supprimer** (récursif, sans suivre les liens symboliques) avec écran de
-  confirmation, Annuler par défaut.
-- **Détails** d'un fichier ou dossier (type, taille exacte, date, emplacement,
-  chemin complet).
-- **Opérations en arrière-plan** : copie / déplacement / suppression dans un
-  thread dédié, barre de progression mesurée (octets et éléments), pourcentage,
-  annulation (Cercle) qui supprime la copie en cours ; les éléments déjà
-  entièrement copiés/déplacés/supprimés avant l'annulation sont conservés.
-- **Conflits de noms** : jamais d'écrasement, un nom libre est choisi
-  automatiquement (`photo (2).jpg`).
-- **Garde-fous** : impossible de copier un dossier dans lui-même, de déplacer un
-  élément vers son dossier d'origine, de sortir au-dessus de la racine d'un
-  emplacement avec Cercle. La suppression demande toujours confirmation.
-- **Scrolling sinusoïdal** en bas à gauche, partant à côté du X de « Ouvrir » :
-  « dark-explorer by darkstorm , hey idiot-squad where are you ? :) » défile en vague, en dégradé bleu/violet.
-- **Journal** : `/download0/hui/dev/app.log` (lisible par FTP pendant que
-  l'application tourne), statut de l'élévation Lapy au démarrage.
+- **Navigation**: places list (internal storage `/data`, **`/` PS5 root** for
+  `/system`, `/user`, `/mnt`…, `/user` and `/user/home`, USB drives
+  `/mnt/usb0..7`, external drives `/mnt/ext0..7`, application zone `/download0`,
+  `/app0`), breadcrumb bar, sort by name / size / date / type, preview of the
+  focused item, free-space gauge. On PS5 (FW 4.xx), direct
+  `statvfs`/`statfs` calls crash the native title: free space is measured by a
+  small `space_helper.elf` payload **embedded in the pkg**, launched through
+  elfldr (port 9021), which writes `/download0/hui/space.txt`; without elfldr
+  the gauge stays on "Unknown space".
+- **Multi-selection** with Square, selection bar (item count + total file size),
+  context menu.
+- **Network (PC)**: **FTP** (passive mode, MLSD with LIST fallback) and
+  **Samba/SMB2-3** (bundled libsmb2, built-in AES/MD4/MD5/SHA/NTLM crypto,
+  no OpenSSL) clients reachable through **Options → Networks** or Options from
+  the Places column. Connections are stored in `/download0/hui/network.ini`
+  (credentials are stored in plain text on the console) and added to Places.
+  A numeric IP address is required (no DNS). Copy, move, rename, new folder and
+  delete work between the PS5 and the PC (FTP and SMB); direct copy between two
+  network servers is disabled (go through local storage).
+- **About**: looping full-screen mini-cracktro demo with a sinusoidal scroller,
+  starfield, bobs, shadebobs, rubber, Keftales / Kefrens Bars, wireframe and
+  raymarching / Signed Distance Fields. From the file list:
+  **Options → About**; **Triangle / Right** goes to the next effect, **Left**
+  to the previous one, **Circle** or **Cross** closes the demo.
+- **Languages**: interface in **French** (default) or **English**. From the
+  list, **Options → Passer en anglais** (or **Switch to French**) switches the
+  whole interface, error messages and on-screen keyboard; the choice is saved
+  in the application settings.
+- **Copy** (recursive, to a folder chosen in the destination picker).
+- **Move** (atomic rename on the same volume, copy + delete otherwise).
+- **Rename** and **New folder** through the on-screen keyboard (L1 clears the
+  whole field, Square deletes a character, Triangle inserts a space, L2
+  uppercase, R2 symbols).
+- **Delete** (recursive, never follows symbolic links) with a confirmation
+  dialog, Cancel selected by default.
+- **Details** for a file or folder (type, exact size, date, location, full path).
+- **Background operations**: copy / move / delete in a dedicated thread,
+  measured progress bar (bytes and items), percentage, cancel (Circle) which
+  removes the copy in progress; items already fully copied/moved/deleted before
+  cancellation are kept.
+- **Name conflicts**: never overwrites; a free name is chosen automatically
+  (`photo (2).jpg`).
+- **Safeguards**: cannot copy a folder into itself, move an item to its current
+  folder, or leave above a place root with Circle. Deletion always asks for
+  confirmation.
+- **Sinusoidal scroller** at the bottom left, starting next to the X of "Open":
+  "dark-explorer by darkstorm , hey idiot-squad where are you ? :)" scrolls in
+  a blue/purple wave gradient.
+- **Log**: `/download0/hui/dev/app.log` (readable over FTP while the application
+  is running), plus Lapy elevation status at startup.
 
-## Commandes
+## Controls
 
-| Contexte | Bouton | Action |
+| Context | Button | Action |
 | --- | --- | --- |
-| Liste | Croix | Ouvrir un dossier / détails d'un fichier |
-| Liste | Cercle | Effacer la sélection, sinon remonter d'un dossier |
-| Liste | Carré | Sélectionner / désélectionner la ligne ciblée |
-| Liste | Triangle | Changer le tri (Nom → Taille → Date → Type) |
-| Liste | Options | Menu contextuel (Ouvrir, Copier, Déplacer, Renommer, Nouveau dossier, Supprimer, Détails, Réseaux, Passer en anglais / Switch to French, À propos / About) |
-| Liste | L2 / R2 | Page précédente / suivante |
-| Liste | Gauche | Passer dans la colonne Emplacements |
-| Emplacements | Croix / Cercle / Droite | Ouvrir / revenir à la liste |
-| Emplacements | Options | Ouvrir les connexions réseau (FTP / SMB) |
-| Connexions réseau | Croix / Triangle / Carré / Cercle | Choisir ou créer / Modifier / Supprimer / Fermer |
-| Formulaire réseau | Croix / Carré / Cercle | Modifier le champ / Enregistrer et se connecter / Annuler |
-| À propos / cracktro | Triangle ou Droite | Effet suivant |
-| À propos / cracktro | Gauche | Effet précédent |
-| À propos / cracktro | Cercle / Croix / Options | Fermer la démo |
-| Sélecteur de destination | Croix | Entrer dans le dossier ciblé |
-| Sélecteur de destination | Triangle | Dossier parent |
-| Sélecteur de destination | Carré | Choisir ce dossier comme destination |
-| Sélecteur de destination | Cercle | Annuler |
-| Confirmation | Gauche / Droite puis Croix | Annuler (par défaut) / Supprimer |
-| Progression | Cercle (ou Croix / Options) | Annuler l'opération |
-| Clavier à l'écran | Croix | Valider (ou bouton Valider) |
-| Clavier à l'écran | L1 | Effacer tout le champ |
-| Clavier à l'écran | Carré / Triangle / L2 / R2 | Effacer / Espace / Majuscules / Symboles |
-| Clavier à l'écran | Cercle | Annuler |
+| List | Cross | Open a folder / show file details |
+| List | Circle | Clear selection, otherwise go up one folder |
+| List | Square | Select / deselect the focused row |
+| List | Triangle | Cycle sort order (Name → Size → Date → Type) |
+| List | Options | Context menu (Open, Copy, Move, Rename, New folder, Delete, Details, Networks, Passer en anglais / Switch to French, About) |
+| List | L2 / R2 | Previous / next page |
+| List | Left | Switch to the Places column |
+| Places | Cross / Circle / Right | Open / return to the list |
+| Places | Options | Open network connections (FTP / SMB) |
+| Network connections | Cross / Triangle / Square / Circle | Choose or create / Edit / Delete / Close |
+| Network form | Cross / Square / Circle | Edit field / Save and connect / Cancel |
+| About / cracktro | Triangle or Right | Next effect |
+| About / cracktro | Left | Previous effect |
+| About / cracktro | Circle / Cross / Options | Close the demo |
+| Destination picker | Cross | Enter the focused folder |
+| Destination picker | Triangle | Parent folder |
+| Destination picker | Square | Choose this folder as destination |
+| Destination picker | Circle | Cancel |
+| Confirmation | Left / Right then Cross | Cancel (default) / Delete |
+| Progress | Circle (or Cross / Options) | Cancel the operation |
+| On-screen keyboard | Cross | Confirm (or Confirm button) |
+| On-screen keyboard | L1 | Clear the whole field |
+| On-screen keyboard | Square / Triangle / L2 / R2 | Backspace / Space / Uppercase / Symbols |
+| On-screen keyboard | Circle | Cancel |
 
-## Installation sur la PS5
+## PS5 installation
 
-Le paquet est prévu pour un **FPKG FW 4.xx** (layout Kraken, sans `--stored`),
-comme `PS5-Save-Sync-4xx.pkg` et `PS5-Input-Bridge-4xx.pkg` :
+The package targets **FW 4.xx FPKG** (Kraken layout, without `--stored`), like
+`PS5-Save-Sync-4xx.pkg` and `PS5-Input-Bridge-4xx.pkg`:
 
 ```bash
-# Construit native-app/dist/PPSA99012, puis dist/PS5-File-Explorer-4xx.pkg
+# Builds native-app/dist/PPSA99012, then dist/PS5-File-Explorer-4xx.pkg
 ./build-fpkg.sh
 ```
 
-Fichiers produits dans `dist/` :
+Files produced in `dist/`:
 
-- `PS5-File-Explorer-4xx.pkg` — FPKG à installer avec votre gestionnaire de
-  faux paquets FW 4.xx habituel ;
-- `PS5-File-Explorer-4xx-appfolder.zip` — dossier de titre `PPSA99012/`
-  installable par dossier (ShadowMountPlus : `/data/homebrew/PPSA99012/`) ;
+- `PS5-File-Explorer-4xx.pkg` — FPKG to install with your usual FW 4.xx fake
+  package manager;
+- `PS5-File-Explorer-4xx-appfolder.zip` — title folder `PPSA99012/` installable
+  as a folder (ShadowMountPlus: `/data/homebrew/PPSA99012/`);
 - `SHA256SUMS-4xx.txt`.
 
-L'application demande l'élévation fichiers au service **Lapy** résident
-(`/download0/elevate_proc`), puis au helper `lapy.elf` embarqué (envoi au
-`elfldr` local port 9021) — même mécanisme que `ps5-save-sync`. Sans Lapy
-disponible, l'application démarre quand même en mode sandbox et n'affiche que
-`/download0` et `/app0` (accès lecture seule).
+The application requests filesystem elevation from the resident **Lapy**
+service (`/download0/elevate_proc`), then from the embedded `lapy.elf` helper
+(sent to local `elfldr` port 9021) — same mechanism as `ps5-save-sync`. Without
+Lapy available, the application still starts in sandboxed mode and only lists
+`/download0` and `/app0` (read-only access).
 
-À lancer : icône **Explorateur PS5** sur l'écran d'accueil. La fermeture se fait
-par le bouton PS / fermeture de l'application (l'application utilise
-`sceSystemServiceLoadExec("exit")` comme le boilerplate).
+To launch: **PS5 File Explorer** icon on the home screen. Close it with the PS
+button / closing the application (the app uses
+`sceSystemServiceLoadExec("exit")` like the boilerplate).
 
-> État de validation : compile pour PS5 (eboot, libc, helper Lapy, FPKG vérifié),
-> testé côté PC (snapshots de l'interface + tests unitaires et d'intégration sur
-> le système de fichiers) et lancé avec succès sur PS5 FW 4.xx (interface
-> affichée, navigation OK ; les opérations de fichiers restent à confirmer sur
-> console). Les polices et le helper Lapy sont embarqués dans `eboot.bin` en
-> secours si `/app0` est illisible. En cas de
-> souci, consulter `/download0/hui/dev/app.log` (FTP :
-> `/mnt/sandbox/PPSA99012_000/download0/hui/dev/app.log`) et
+> Validation status: builds for PS5 (eboot, libc, Lapy helper, verified FPKG),
+> tested on PC (UI snapshots + unit and integration tests on the filesystem)
+> and launched successfully on PS5 FW 4.xx (UI displayed, navigation OK; file
+> operations still to be confirmed on console). Fonts and the Lapy helper are
+> embedded in `eboot.bin` as a fallback when `/app0` is unreadable. If
+> something goes wrong, check `/download0/hui/dev/app.log` (FTP:
+> `/mnt/sandbox/PPSA99012_000/download0/hui/dev/app.log`) and
 > `/download0/hui/dev/app.prev.log`.
 
-## Développement / aperçu PC
+## Development / PC preview
 
-Prérequis : `clang`, `ninja`, `make`, `python3`, `LLVM_CONFIG=/usr/bin/llvm-config`
-(voir `docs/` du boilerplate pour le détail). `clang-18` n'est pas obligatoire :
-`PS5_CLANG=clang` (et `LLVM_CONFIG=/usr/bin/llvm-config`) fonctionne avec
-clang 21/23 du système.
+Requirements: `clang`, `ninja`, `make`, `python3`,
+`LLVM_CONFIG=/usr/bin/llvm-config` (see the boilerplate `docs/` for details).
+`clang-18` is not mandatory: `PS5_CLANG=clang` (and
+`LLVM_CONFIG=/usr/bin/llvm-config`) works with the system clang 21/23.
 
 ```bash
-# Aperçu PC (Mesa EGL) : arbre de démonstration + snapshots dans build/snapshots
+# PC preview (Mesa EGL): demo tree + snapshots into build/snapshots
 tools/explorer-preview.sh
-# Les images sont dans build/snapshots/01-explorer-*.png
+# Images are written to build/snapshots/01-explorer-*.png
 
-# Tests hôte (couche POSIX + écran complet câblé sur de vrais fichiers) :
+# Host tests (POSIX layer + full screen wired to real files):
 make test-unit GTEST_ARGS='--gtest_filter=Explorer*'
-# Suite complète : 516 tests, tous verts.
+# Full suite: 516 tests, all passing.
 
-# Build PS5 + FPKG FW 4.00 (définit PS5_CLANG/LLVM_CONFIG si besoin) :
+# PS5 build + FW 4.00 FPKG (sets PS5_CLANG/LLVM_CONFIG if needed):
 PS5_CLANG=clang LLVM_CONFIG=/usr/bin/llvm-config ./build-fpkg.sh
 ```
 
-`tools/explorer-preview.sh` crée l'arbre de démonstration avec
-`tools/make-explorer-fixture.sh` et configure la police de repli si `fc-match`
-est disponible. Sans police de repli, les accents français apparaissent en `?`
-sur PC uniquement (sur PS5, la police système est trouvée automatiquement dans
-`/preinst/common/font`). Pour un lancement manuel :
-`PS5_EXPLORER_ROOT=/tmp/ps5-explorer-demo HUI_FONT_DIR=/dossier/fonts bash tools/host-snapshots.sh build/snapshots explorer`.
+`tools/explorer-preview.sh` creates the demo tree with
+`tools/make-explorer-fixture.sh` and configures a fallback font when `fc-match`
+is available. Without a fallback font, French accents show as `?` on PC only
+(on PS5, the system font is found automatically in `/preinst/common/font`). For
+a manual run:
+`PS5_EXPLORER_ROOT=/tmp/ps5-explorer-demo HUI_FONT_DIR=/path/to/fonts bash tools/host-snapshots.sh build/snapshots explorer`.
 
 ## Architecture
 
 ```
-src/concepts/explorer.cpp   écran natif complet (rendu OpenGL via le kit ps5-homebrew-ui)
-src/fs/explorer_fs.*        couche POSIX réelle : listage, stats, copie/déplacement/
-                            suppression récursifs, noms uniques, opérations asynchrones
-src/platform/ps5/elevation.* client Lapy (élévation fichiers, avant tout thread)
-src/main.cpp                démarrage, élévation Lapy, boucle de rendu
-src/concepts/registry.cpp   un seul écran : l'explorateur
-tests/unit/explorer_fs_test.cpp   tests de la couche fichiers
-tests/unit/explorer_ui_test.cpp   tests de l'écran (copie, déplacement, suppression, prompt)
-tools/make-explorer-fixture.sh    arbre de démonstration pour l'aperçu PC
-tools/build-lapy-helper.py        helper Lapy exact-titre (titre PPSA99012)
-tools/space_helper.c              payload d'espace disque (statfs), embarqué dans eboot
-build-fpkg.sh                     build natif + FPKG FW 4.00
+src/concepts/explorer.cpp        full native screen (OpenGL rendering via ps5-homebrew-ui)
+src/fs/explorer_fs.*             real POSIX layer: listing, stats, recursive copy/move/
+                                 delete, unique names, asynchronous operations
+src/platform/ps5/elevation.*     Lapy client (filesystem elevation, before any thread)
+src/main.cpp                     startup, Lapy elevation, render loop
+src/concepts/registry.cpp        single screen: the explorer
+tests/unit/explorer_fs_test.cpp  filesystem layer tests
+tests/unit/explorer_ui_test.cpp  screen tests (copy, move, delete, prompt)
+tools/make-explorer-fixture.sh   demo tree for the PC preview
+tools/build-lapy-helper.py       exact-title Lapy helper (title PPSA99012)
+tools/space_helper.c             disk-space payload (statfs), embedded in eboot
+build-fpkg.sh                    native build + FW 4.00 FPKG
 ```
 
-L'interface s'appuie sur [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui)
-(kit OpenGL 4.6, composants `InputPrompt`, `Keyboard`, `TextField`, thème par
-défaut), lui-même basé sur `ps5-native-app-boilerplate` et `ps5-opengl`, avec
-l'ajout du client d'élévation `PS5-Lapy-JB-Daemon` déjà utilisé par
-`ps5-save-sync`.
+The interface is built on [ps5-homebrew-ui](https://github.com/BlackBearRevived/ps5-homebrew-ui)
+(OpenGL 4.6 kit, `InputPrompt`, `Keyboard`, `TextField` components, default
+theme), itself based on `ps5-native-app-boilerplate` and `ps5-opengl`, with
+the `PS5-Lapy-JB-Daemon` elevation client already used by `ps5-save-sync`.
 
-## Limites connues
+## Known limitations
 
-- Pas d'écrasement de fichier existant (choix d'un nom libre automatique).
-- Pas de lecteur de contenu intégré pour ouvrir un fichier (un fichier ouvre ses
-  détails ; les dossiers s'ouvrent).
-- Les opérations de copie/déplacement/suppression sont annulables ; une
-  suppression interrompue laisse les éléments déjà supprimés supprimés.
-- Les tailles de dossiers ne sont pas calculées récursivement dans la liste
-  (seuls les fichiers affichent une taille) ; les statistiques récursives sont
-  faites au moment de l'opération pour la barre de progression.
-- L'accès à `/data`, `/user/home` et aux supports USB dépend de l'élévation
-  Lapy et des droits de la console.
-- Le tri des noms est ASCII/casse-insensible (UTF-8 non normalisé).
-- Pas de glisser-déposer ni de presse-papiers persistant : la destination se
-  choisit dans le sélecteur à chaque copie/déplacement.
+- No overwriting of existing files (a free name is chosen automatically).
+- No built-in content viewer to open a file (opening a file shows its details;
+  folders open normally).
+- Copy/move/delete operations can be cancelled; an interrupted deletion leaves
+  already-deleted items deleted.
+- Folder sizes are not computed recursively in the list (only files show a
+  size); recursive statistics are computed when starting an operation for the
+  progress bar.
+- Access to `/data`, `/user/home` and USB media depends on Lapy elevation and
+  console permissions.
+- Name sorting is ASCII/case-insensitive (UTF-8 not normalised).
+- No drag-and-drop and no persistent clipboard: the destination is chosen in
+  the picker for each copy/move.
 
-## Licence et crédits
+## License and credits
 
-Code du kit et du boilerplate : GPL-3.0-or-later — voir `LICENSE`,
-`THIRD_PARTY_NOTICES.md`. Helper Lapy : MIT (`licenses/Lapy-MIT.txt` dans le
-paquet). Le présent écran `explorer.cpp` et la couche `src/fs/` sont publiés
-sous la même licence GPL-3.0-or-later.
+Kit and boilerplate code: GPL-3.0-or-later — see `LICENSE` and
+`THIRD_PARTY_NOTICES.md`. Lapy helper: MIT (`licenses/Lapy-MIT.txt` inside the
+package). This `explorer.cpp` screen and the `src/fs/` layer are released under
+the same GPL-3.0-or-later license.
